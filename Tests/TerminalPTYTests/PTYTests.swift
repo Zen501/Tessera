@@ -3,7 +3,7 @@ import TerminalPTY
 import XCTest
 
 final class PTYTests: XCTestCase {
-    private func run(_ path: String, _ args: [String], in folder: String, send: String = "", after: String = "", until: String) -> String {
+    private func run(_ path: String, _ args: [String], in folder: String, send: String = "", after: String = "", until: String, named: Bool = true) -> String {
         func list(_ all: [String]) -> [UnsafeMutablePointer<CChar>?] { all.map { s -> UnsafeMutablePointer<CChar>? in strdup(s) } + [nil] }
         let argv = list([path] + args), envp = list(["TERM=xterm-256color", "PATH=/usr/bin:/bin"])
         defer { argv.forEach { free($0) }; envp.forEach { free($0) } }
@@ -18,7 +18,8 @@ final class PTYTests: XCTestCase {
             if n <= 0 { break }
             out += String(decoding: buffer[0..<n], as: UTF8.self)
         }
-        XCTAssertGreaterThan(tpty_name(pid, &name, 64), 0)
+        // A program that has already ended has no name on a Mac.
+        if named { XCTAssertGreaterThan(tpty_name(pid, &name, 64), 0) }
         close(fd); kill(pid, SIGKILL); var status: Int32 = 0; waitpid(pid, &status, 0)
         return out
     }
@@ -31,5 +32,5 @@ final class PTYTests: XCTestCase {
         let out = run("/bin/sh", ["-c", "trap 'echo st''opped; sleep 5' INT; echo ready; while :; do sleep 0.05; done"], in: "/", send: "\u{3}", after: "ready", until: "stopped")
         XCTAssertTrue(out.contains("stopped"), out)
     }
-    func testMissingProgramSaysSo() { XCTAssertTrue(run("/nope", [], in: "/", until: "Settings").contains("can't be started")) }
+    func testMissingProgramSaysSo() { XCTAssertTrue(run("/nope", [], in: "/", until: "Settings", named: false).contains("can't be started")) }
 }
