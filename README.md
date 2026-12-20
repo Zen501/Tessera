@@ -4,6 +4,13 @@
 
 A full-screen desktop for the Mac that you open like an app. A rounded frame runs around the screen, with the bar and dock as part of it and drawers that grow out of it. Inside are its own wallpaper and widgets. Windows tile themselves like in Hyprland, and one text file controls everything. Quit it and your Mac is exactly as it was.
 
+<p align="center"><img src="docs/showcase.webp" width="960" alt="Tessera in use: windows tiling themselves, the dashboard, color themes, the launcher, changing the wallpaper and the lock screen"></p>
+
+| | |
+| --- | --- |
+| ![Ten terminal windows tiled on the desktop](docs/tiling.webp) | ![The dashboard, open at the top edge](docs/dashboard.webp) |
+| ![The launcher, growing out of the dock](docs/launcher.webp) | ![The lock screen with clock, weather and system use](docs/lock.webp) |
+
 The look is inspired by [Caelestia](https://github.com/caelestia-dots/shell) for Hyprland. Tessera is written from scratch and shares no code with it.
 
 [NewDock](Sources/NewDockKit), a taskbar with a Start menu, is built in for those who want it. A terminal with kitty's settings comes with it.
