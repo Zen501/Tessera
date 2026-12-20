@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleName</key><string>Tessera</string>
+    <key>CFBundleDisplayName</key><string>Tessera</string>
+    <key>CFBundleIdentifier</key><string>dev.tessera.shell</string>
+    <key>CFBundleExecutable</key><string>Tessera</string>
+    <key>CFBundleIconFile</key><string>Tessera</string>
+    <key>CFBundlePackageType</key><string>APPL</string>
+    <key>CFBundleShortVersionString</key><string>0.9.1</string>
+    <key>CFBundleVersion</key><string>10</string>
+    <key>LSApplicationCategoryType</key><string>public.app-category.utilities</string>
+    <key>TesseraRepository</key><string>Zen501/Tessera</string>
+    <key>LSMinimumSystemVersion</key><string>14.0</string>
+    <key>NSHighResolutionCapable</key><true/>
+    <key>NSAppleEventsUsageDescription</key><string>Tessera asks System Events to hide the menu bar, and to log out, restart or shut down when you choose that. NewDock reads the song or video title from Music, Spotify and your browser tabs to show it in Now Playing.</string>
+    <key>NSDesktopFolderUsageDescription</key><string>You turned on files from the Desktop folder, so Tessera reads their names to show them.</string>
+    <key>NSLocationUsageDescription</key><string>macOS only shows the names of Wi-Fi networks to apps with Location. Tessera doesn't use or keep your position.</string>
+    <key>NSLocationWhenInUseUsageDescription</key><string>macOS only shows the names of Wi-Fi networks to apps with Location. Tessera doesn't use or keep your position.</string>
+    <key>NSFaceIDUsageDescription</key><string>Unlocks Tessera's lock screen.</string>
+    <key>NSAudioCaptureUsageDescription</key><string>The sound bars on the desktop move to what your Mac is playing. The sound is only measured, never kept.</string>
+    <key>NSBluetoothAlwaysUsageDescription</key><string>Settings lists your Bluetooth devices and connects them, and NewDock shows how many are connected.</string>
+</dict>
+</plist>

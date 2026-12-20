@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleName</key><string>Tessera Terminal</string>
+    <key>CFBundleDisplayName</key><string>Tessera Terminal</string>
+    <key>CFBundleIdentifier</key><string>dev.tessera.terminal</string>
+    <key>CFBundleExecutable</key><string>TesseraTerminal</string>
+    <key>CFBundleIconFile</key><string>Terminal</string>
+    <key>CFBundlePackageType</key><string>APPL</string>
+    <key>CFBundleShortVersionString</key><string>0.9.1</string>
+    <key>CFBundleVersion</key><string>10</string>
+    <key>LSMinimumSystemVersion</key><string>14.0</string>
+    <key>LSApplicationCategoryType</key><string>public.app-category.developer-tools</string>
+    <key>NSHighResolutionCapable</key><true/>
+    <key>CFBundleDocumentTypes</key>
+    <array>
+        <dict>
+            <key>CFBundleTypeName</key><string>Folder</string>
+            <key>CFBundleTypeRole</key><string>Viewer</string>
+            <key>LSHandlerRank</key><string>Alternate</string>
+            <key>LSItemContentTypes</key><array><string>public.folder</string></array>
+        </dict>
+    </array>
+    <key>NSDesktopFolderUsageDescription</key><string>A program running in the terminal wants to use your Desktop folder.</string>
+    <key>NSDocumentsFolderUsageDescription</key><string>A program running in the terminal wants to use your Documents folder.</string>
+    <key>NSDownloadsFolderUsageDescription</key><string>A program running in the terminal wants to use your Downloads folder.</string>
+    <key>NSRemovableVolumesUsageDescription</key><string>A program running in the terminal wants to use a removable disk.</string>
+    <key>NSAppleEventsUsageDescription</key><string>A program running in the terminal wants to control another app.</string>
+    <key>NSMicrophoneUsageDescription</key><string>A program running in the terminal wants to use the microphone.</string>
+    <key>NSCameraUsageDescription</key><string>A program running in the terminal wants to use the camera.</string>
+    <key>NSLocalNetworkUsageDescription</key><string>A program running in the terminal wants to connect to devices on your network.</string>
+</dict>
+</plist>
