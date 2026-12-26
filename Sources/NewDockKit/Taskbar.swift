@@ -363,7 +363,7 @@ struct TaskbarAppButton: View {
             ]
             if item.isRunning {
                 menu += [.separator, MenuEntry("Close windows", symbol: "macwindow.badge.minus") { model.closeWindows(item) },
-                         MenuEntry("Quit", symbol: "xmark") { model.quit(item) }, MenuEntry("Force quit", symbol: "bolt.fill") { model.forceQuit(item) }]
+                         MenuEntry(AppExit.title(model.runningApp(item.id)), symbol: "xmark") { model.quit(item) }, MenuEntry("Force quit", symbol: "bolt.fill") { model.forceQuit(item) }]
             }
             return menu
         }

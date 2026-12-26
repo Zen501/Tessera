@@ -49,7 +49,7 @@ final class IdleTests: XCTestCase {
 
     func testUpgradeFrom04() {
         let old = "icons {\n}\nwallpaper {\n}\nframe {\n}\nbind = ALT, X, exec, open ~\n", new = Config(ConfigMigration.upgrade(old)!)
-        XCTAssertEqual(new.problems, []); XCTAssertEqual(new.binds.map(\.action), [.exec("open ~"), .wallpapers, .toggleInfinite, .home, .nextWallpaper, .previousWallpaper, .toggleDesktop]); XCTAssertEqual(new.number("idle:lock_minutes"), 5)
+        XCTAssertEqual(new.problems, []); XCTAssertEqual(new.binds.map(\.action), [.exec("open ~"), .wallpapers, .toggleInfinite, .home, .nextWallpaper, .previousWallpaper, .toggleDesktop, .notes, .taskManager]); XCTAssertEqual(new.number("idle:lock_minutes"), 5)
         XCTAssertNil(ConfigMigration.upgrade(ConfigMigration.upgrade(old)!)); XCTAssertNil(ConfigMigration.upgrade(defaultConfig))
     }
 }

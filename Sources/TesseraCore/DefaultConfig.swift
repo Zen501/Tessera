@@ -1,4 +1,20 @@
 /// Sections added after 0.1, for config files that were written before they existed.
+let sectionsSince093 = #"""
+# ---- Added by Tessera 0.9.4 ----
+dev {
+    enabled = false             # tools that aren't finished yet, such as a Windows-like Task Manager
+}
+
+bind = CTRL SHIFT, escape, taskmanager  # only does something while dev is on
+
+"""#
+
+let sectionsSince092 = #"""
+# ---- Added by Tessera 0.9.3 ----
+bind = ALT SHIFT, N, notes          # the dashboard on your notes, ready to type
+
+"""#
+
 let sectionsSince08 = #"""
 # ---- Added by Tessera 0.9 ----
 updates {
@@ -293,6 +309,8 @@ media {
 infinite {
     fill = true                 # the endless desktop gets the whole screen: no frame, no bars, only the wallpaper
     click = enter               # clicking an app leaves the infinite desktop and goes into it. stay: use apps right there
+    wheel = zoom                # the mouse wheel makes apps bigger or smaller. move: it moves around
+    live_terminal = true        # Tessera Terminal and Tessera Browser are real windows there, not pictures
     extras = false              # icons and widgets on it as well
     bar = none                  # its own bar with your apps: always, hover (touch the bottom edge), none
     glide = true                # the desktop keeps moving for a moment after you let go
@@ -332,6 +350,35 @@ taskbar {
     enabled = false             # NewDock, a Windows-like taskbar and Start menu. Its look, pins and scripts are in Settings > NewDock
 }
 
+dev {
+    enabled = false             # tools that aren't finished yet, such as a Windows-like Task Manager
+    task_page = processes       # processes, performance, history, startup, users, details, services
+    task_speed = normal         # high, normal, low, paused
+    task_top = false            # always on top
+    task_look = windows         # windows, or tessera for the colors of your theme
+}
+
+settings {                      # the window with the settings
+    see_through = 0             # 0-90 percent
+    blur = true                 # frosted glass behind it
+}
+
+about {                         # the window "About this Mac"
+    name =                      # empty: the Mac's real name
+    drawing = false             # true: Tessera's drawing, even with a picture of your own
+    see_through = 0             # 0-90 percent
+}
+
+lyrics {                        # the lyrics window in Dev Tools
+    style = storm               # storm, neon, karaoke, cover, glass, retro, paper, clear
+    words = auto                # how many at a time: auto, 1, 2, 3, 4, line
+    capitals = auto             # auto, yes, no
+    top = true                  # over all other windows
+    speed = 100                 # how fast the words follow each other inside a line, 50 to 250
+    see_through = 0             # the background, 0 to 100
+    words_see_through = 0       # the words, 0 to 90
+}
+
 widgets {
     enabled = true
     clock = true
@@ -350,9 +397,11 @@ bind = $mainMod, space, launcher
 bind = $mainMod, C, killactive
 bind = $mainMod, M, exit
 bind = $mainMod, comma, settings
+bind = CTRL SHIFT, escape, taskmanager  # only does something while dev is on
 bind = $mainMod, N, quicksettings
 bind = $mainMod, tab, overview
 bind = $mainMod, D, dashboard
+bind = $mainMod SHIFT, N, notes        # the dashboard on your notes, ready to type
 bind = $mainMod, A, dock
 bind = $mainMod, W, showdesktop
 bind = $mainMod, escape, session

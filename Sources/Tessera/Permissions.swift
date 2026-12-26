@@ -74,9 +74,16 @@ final class Permissions: ObservableObject {
         let answer = items.first { $0.id == id }?.answer ?? .no
         switch id {
         case "accessibility":
-            // Puts Tessera in the list.
-            _ = AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary)
-            open("Privacy_Accessibility")
+            guard !AXIsProcessTrusted() else { return }
+            // An entry from an older build looks switched on, but doesn't count for this one. It has to go first.
+            DispatchQueue.global(qos: .userInitiated).async {
+                Shell.tool("/usr/bin/tccutil", ["reset", "Accessibility", Bundle.main.bundleIdentifier ?? "dev.tessera.shell"])
+                DispatchQueue.main.async { MainActor.assumeIsolated {
+                    // Puts Tessera in the list.
+                    _ = AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary)
+                    self.open("Privacy_Accessibility")
+                } }
+            }
         case "automation":
             if answer == .no { open("Privacy_Automation"); return }
             DispatchQueue.global(qos: .userInitiated).async { [weak self] in

@@ -89,16 +89,18 @@ struct QuickSettingsView: View {
 struct MonthView: View {
     let look: Look
     let today: Date
+    /// Days with something planned get a dot.
+    var marked: Set<Day> = []
 
     var body: some View {
-        let cal = Calendar.current
+        let cal = Calendar.current, now = Day(today)
         let start = cal.dateInterval(of: .month, for: today)?.start ?? today
         let days = cal.range(of: .day, in: .month, for: today)?.count ?? 30
         let lead = (cal.component(.weekday, from: start) - cal.firstWeekday + 7) % 7
         let names = (0..<7).map { cal.veryShortWeekdaySymbols[($0 + cal.firstWeekday - 1) % 7] }
         let day = cal.component(.day, from: today)
         VStack(alignment: .leading, spacing: 8) {
-            Text(today, format: .dateTime.month(.wide).year()).font(.system(size: 13, weight: .semibold))
+            Text(today.formatted(.dateTime.month(.wide).year().ours)).font(.system(size: 13, weight: .semibold))
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 0), count: 7), spacing: 4) {
                 ForEach(0..<7, id: \.self) { Text(names[$0]).foregroundStyle(look.dim) }
                 ForEach(0..<(lead + days), id: \.self) { i in
@@ -108,6 +110,10 @@ struct MonthView: View {
                             .foregroundStyle(i - lead + 1 == day ? look.onAccent : look.text)
                             .frame(width: 22, height: 22)
                             .background { if i - lead + 1 == day { Circle().fill(look.sweep) } }
+                            .overlay(alignment: .bottom) {
+                                let d = now.adding(i - lead + 1 - day)
+                                if marked.contains(d) { Circle().fill(DayBox.color(d, now, look)).frame(width: 5, height: 5).offset(y: 3) }
+                            }
                     }
                 }
             }
@@ -194,39 +200,5 @@ struct Sparkline: Shape {
                 if i == 0 { p.move(to: point) } else { p.addLine(to: point) }
             }
         }
-    }
-}
-
-// MARK: - Toasts
-
-struct ToastsView: View {
-    @ObservedObject var model: ShellModel
-    private var look: Look { model.look }
-
-    var body: some View {
-        VStack(spacing: 8) {
-            ForEach(model.toasts) { toast in
-                Button { model.dismiss(toast) } label: {
-                    HStack(spacing: 12) {
-                        Image(systemName: toast.symbol).font(.system(size: 16, weight: .semibold)).foregroundStyle(look.accent).frame(width: 40, height: 40)
-                            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(look.text.opacity(0.08)))
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(L(toast.title)).font(.system(size: 13, weight: .semibold))
-                            if !toast.message.isEmpty { Text(L(toast.message)).font(.system(size: 12)).foregroundStyle(look.dim).lineLimit(4) }
-                        }
-                        Spacer(minLength: 0)
-                    }
-                    .multilineTextAlignment(.leading)
-                    .padding(12).frame(width: 320)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .foregroundStyle(look.text)
-                .panel(look, radius: look.rounding)
-                .transition(.move(edge: .trailing).combined(with: .opacity))
-            }
-        }
-        .animation(FrameMotion.open, value: model.toasts)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
     }
 }

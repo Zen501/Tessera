@@ -73,14 +73,27 @@ final class ShellModel: ObservableObject {
     @Published var paused = false
     @Published var now = Date()
     @Published var settingsTab = "home"
-    @Published var note = UserDefaults.standard.string(forKey: "note") ?? "" { didSet { UserDefaults.standard.set(note, forKey: "note") } }
+    @Published var dashboardTab = "home"
+    let notes = NotesModel()
 
     var onToasts: (() -> Void)?
     var animates: Bool { config.bool("animations:enabled") }
     /// The infinite desktop with nothing but the wallpaper around it.
     var fillsScreen: Bool { config.bool("desktop:infinite") && config.bool("infinite:fill") && config.bool("desktop:enabled") }
+    /// The infinite desktop shows pictures of the windows, and the real ones wait underneath.
+    var showsBoard: Bool { config.bool("desktop:infinite") && config.text("infinite:click") == "enter" && config.bool("desktop:enabled") }
+    /// Tessera's own windows would be underneath as well.
+    func level(onTop: Bool) -> NSWindow.Level { onTop || showsBoard ? .floating : .normal }
     let weather = WeatherCenter()
-    let fetchPicture = FetchPictureModel(.fetch), sessionPicture = FetchPictureModel(.session)
+    let fetchPicture = FetchPictureModel(.fetch), sessionPicture = FetchPictureModel(.session), barPicture = FetchPictureModel(.bar, pixels: 160), macPicture = FetchPictureModel(.mac)
+    private var chipPictures: [String: FetchPictureModel] = [:]
+    /// The picture that belongs to a chip with this name.
+    func chipPicture(_ name: String) -> FetchPictureModel {
+        if let m = chipPictures[name] { return m }
+        let m = FetchPictureModel(.chip(name), pixels: 720)
+        chipPictures[name] = m
+        return m
+    }
     let lyrics = LyricsCenter()
     let levels = LevelsModel()
 
@@ -95,6 +108,11 @@ final class ShellModel: ObservableObject {
     var checkParts: () -> Void = {}
     var useThisSpace: () -> Void = {}
     var togglePause: () -> Void = {}
+    /// "menu", "tasks" or "cpu".
+    var openTool: (String) -> Void = { _ in }
+    var openThisMac: () -> Void = {}
+    /// Words of your own for the song that's playing.
+    var editLyrics: () -> Void = {}
     var closeOverlays: () -> Void = {}
     /// Workspace number to its windows, for the overview.
     var overview: () -> [(id: Int, active: Bool, windows: [MiniWindow])] = { [] }
@@ -121,10 +139,17 @@ final class ShellModel: ObservableObject {
         let toast = Toast(title: title, message: message, symbol: symbol)
         toasts = Array((toasts + [toast]).suffix(4))
         history = Array((history + [toast]).suffix(20))
-        after(5) { [weak self] in self?.dismiss(toast) }
+        after(6) { [weak self] in self?.expire(toast) }
     }
 
-    func dismiss(_ toast: Toast) { toasts.removeAll { $0.id == toast.id } }
+    /// The pointer is on the messages: none of them leaves by itself.
+    var holdsToasts = false
+    private func expire(_ toast: Toast) {
+        guard holdsToasts else { dismiss(toast); return }
+        after(1.5) { [weak self] in self?.expire(toast) }
+    }
+
+    func dismiss(_ toast: Toast) { if toasts.contains(toast) { toasts.removeAll { $0.id == toast.id } } }
 
     /// Publishes only real changes, so views aren't redrawn on every scan.
     func set<T: Equatable>(_ path: ReferenceWritableKeyPath<ShellModel, T>, _ value: T) {

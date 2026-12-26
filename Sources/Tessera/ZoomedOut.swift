@@ -16,11 +16,13 @@ final class Snapshots: ObservableObject {
         guard let content = try? await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: false), let w = content.windows.first(where: { $0.windowID == id }) else { return nil }
         return await shoot(w, width: width)
     }
-    private nonisolated static func shoot(_ w: SCWindow, width: CGFloat) async -> CGImage? {
+    nonisolated static func shoot(_ w: SCWindow, width: CGFloat) async -> CGImage? {
         let c = SCStreamConfiguration(), k = min(width / max(w.frame.width, 1), 2)
         c.width = max(Int(w.frame.width * k), 2)
         c.height = max(Int(w.frame.height * k), 2)
         c.showsCursor = false
+        // Only the window itself, so the picture fits exactly on it.
+        c.ignoreShadowsSingleWindow = true
         return try? await SCScreenshotManager.captureImage(contentFilter: SCContentFilter(desktopIndependentWindow: w), configuration: c)
     }
 

@@ -1,4 +1,5 @@
 import CoreGraphics
+import NewDockKit
 import SwiftUI
 
 /// Tessera's sign: a Mac window made of tiles. The icon file was drawn with the same numbers.
@@ -68,5 +69,37 @@ struct SignIcon: View {
         }
         .frame(width: size, height: size)
         .clipShape(RoundedRectangle(cornerRadius: size * 0.26, style: .continuous))
+    }
+}
+
+/// What's at the start of the bar: a picture of your own, or else `usual`.
+struct BarIcon: View {
+    @ObservedObject var model: ShellModel
+    @ObservedObject var picture: FetchPictureModel
+    let usual: AnyView
+    var size: CGFloat = 30
+
+    var body: some View {
+        let round = model.config.bool("bar:logo_round")
+        Group {
+            if let p = picture.picture {
+                PictureView(picture: p, plays: model.animates, fills: round).frame(width: size, height: size)
+                    .clipShape(RoundedRectangle(cornerRadius: round ? size / 2 : size * 0.18, style: .continuous))
+                    .transition(.scale(scale: 0.6).combined(with: .opacity))
+            } else { usual }
+        }
+        .onAppear { picture.refresh() }
+    }
+
+    static func choose(_ model: ShellModel) { model.barPicture.choose { model.notify($0, $1, symbol: "exclamationmark.triangle.fill") } }
+
+    static func menu(_ model: ShellModel) -> [MenuEntry] {
+        var all = [MenuEntry("Choose logo…", symbol: "photo") { choose(model) }]
+        if model.barPicture.picture != nil {
+            let round = model.config.bool("bar:logo_round")
+            all.append(MenuEntry("Round logo", symbol: round ? "checkmark.circle.fill" : "circle") { model.setOption("bar:logo_round", round ? "false" : "true") })
+            all.append(MenuEntry("Use default", symbol: "arrow.uturn.backward") { model.barPicture.remove() })
+        }
+        return all + [.separator, MenuEntry("About this Mac", symbol: "laptopcomputer") { model.openThisMac() }, MenuEntry("Bar settings…", symbol: "gearshape") { model.settingsTab = "panels"; model.perform(.settings) }]
     }
 }

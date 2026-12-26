@@ -2,6 +2,7 @@ import AppKit
 import Foundation
 import SwiftUI
 import TerminalCore
+import TesseraLive
 
 @MainActor
 final class TerminalApp: NSObject, NSApplicationDelegate {
@@ -12,6 +13,7 @@ final class TerminalApp: NSObject, NSApplicationDelegate {
     private var scheme = Scheme.named[0].scheme
     private var dates: [String: Date] = [:]
     private var openedSomething = false
+    private var live: LiveMode?
 
     private let folder: URL = {
         let base = ProcessInfo.processInfo.environment["XDG_CONFIG_HOME"].map { URL(fileURLWithPath: $0) } ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".config")
@@ -32,6 +34,7 @@ final class TerminalApp: NSObject, NSApplicationDelegate {
             MainActor.assumeIsolated { self?.askedForWindow() }
         }
         every(1) { [weak self] in self?.checkFiles() }
+        live = LiveMode(.terminal) { [weak self] n in self?.windows.lazy.compactMap { $0.window as? LiveWindow }.first { $0.windowNumber == n } }
         if !openedSomething { askedForWindow() }
     }
 

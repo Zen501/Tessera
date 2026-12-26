@@ -1,5 +1,5 @@
 #!/bin/zsh
-# Builds Tessera and its terminal, puts them in ~/Applications and opens Tessera. Double-click, or run it from Terminal.
+# Builds Tessera, its terminal and its browser, puts them in ~/Applications and opens Tessera. Double-click, or run it from Terminal.
 # Everything printed here is also saved to build.log.
 cd "${0:A:h}" || exit 1
 exec > >(tee build.log) 2>&1
@@ -30,7 +30,11 @@ fi
 BIN="$(swift build -c release --build-path "$BUILD" --show-bin-path)"
 [[ -x "$BIN/Tessera" && -x "$BIN/TesseraTerminal" ]] || fail "the build finished but made no program."
 
+# The browser is extra. If it can't be built, everything else still is.
+swift build -c release --product TesseraBrowser --build-path "$BUILD" || echo "The browser couldn't be built, so it's left out. The errors are above."
+
 APP="$HOME/Applications/Tessera.app"
+BROWSER="$HOME/Applications/Tessera Browser.app"
 TERMINAL="$HOME/Applications/Tessera Terminal.app"
 WORK="$(mktemp -d)"
 STAGE="$WORK/Tessera.app"
@@ -48,11 +52,19 @@ cp Resources/Terminal.icns "$STAGE_TERMINAL/Contents/Resources/Terminal.icns"
 IDENTITY="$(security find-identity -v -p codesigning 2>/dev/null | awk -F'"' '/Apple Development|Developer ID Application/ {print $2; exit}')"
 codesign --force --sign "${IDENTITY:--}" "$STAGE" || fail "couldn't sign the app."
 codesign --force --sign "${IDENTITY:--}" "$STAGE_TERMINAL" || fail "couldn't sign the terminal."
+if [[ -x "$BIN/TesseraBrowser" ]]; then
+    STAGE_BROWSER="$WORK/Tessera Browser.app"
+    mkdir -p "$STAGE_BROWSER/Contents/MacOS" "$STAGE_BROWSER/Contents/Resources"
+    cp "$BIN/TesseraBrowser" "$STAGE_BROWSER/Contents/MacOS/TesseraBrowser" && cp Resources/Browser-Info.plist "$STAGE_BROWSER/Contents/Info.plist" && cp Resources/Browser.icns "$STAGE_BROWSER/Contents/Resources/Browser.icns" \
+        && codesign --force --sign "${IDENTITY:--}" "$STAGE_BROWSER" || STAGE_BROWSER=""
+fi
 
 # Ask a running copy to quit properly, so it puts every window back first.
 if pgrep -x Tessera >/dev/null; then
     pkill -TERM -x Tessera
     for _ in {1..20}; do pgrep -x Tessera >/dev/null || break; sleep 0.5; done
+    # Taking the permission from a running copy could freeze the mouse and keyboard, so it has to be gone by then.
+    pgrep -x Tessera >/dev/null && { pkill -KILL -x Tessera; sleep 1; }
 fi
 [[ -d "$APP" ]] && rm -rf "$APP"
 mv "$STAGE" "$APP" || fail "couldn't move the app to $HOME/Applications."
@@ -61,8 +73,17 @@ mv "$STAGE" "$APP" || fail "couldn't move the app to $HOME/Applications."
 # old copy until it quits, and the next start is the new one.
 [[ -d "$TERMINAL" ]] && rm -rf "$TERMINAL"
 mv "$STAGE_TERMINAL" "$TERMINAL" || fail "couldn't move the terminal to $HOME/Applications."
+if [[ -n "$STAGE_BROWSER" ]]; then
+    [[ -d "$BROWSER" ]] && rm -rf "$BROWSER"
+    mv "$STAGE_BROWSER" "$BROWSER"
+    pgrep -x TesseraBrowser >/dev/null && echo "Tessera Browser is open. Quit and reopen it to get the new version."
+fi
 pgrep -x TesseraTerminal >/dev/null && echo "Tessera Terminal is open. Quit and reopen it to get the new version."
-[[ -z "$IDENTITY" ]] && tccutil reset Accessibility dev.tessera.shell >/dev/null 2>&1
+if [[ -z "$IDENTITY" ]]; then
+    tccutil reset Accessibility dev.tessera.shell >/dev/null 2>&1
+    # The same goes for seeing other windows: an old entry looks switched on, but isn't for this build.
+    tccutil reset ScreenCapture dev.tessera.shell >/dev/null 2>&1
+fi
 
 mkdir -p "$HOME/.local/bin"
 ln -sf "$APP/Contents/MacOS/Tessera" "$HOME/.local/bin/tessera"
@@ -72,6 +93,7 @@ open "$APP"
 echo
 echo "Installed in $APP"
 echo "The terminal is in $TERMINAL"
+[[ -d "$BROWSER" ]] && echo "The browser is in $BROWSER"
 FISH=""
 for f in /opt/homebrew/bin/fish /usr/local/bin/fish /opt/local/bin/fish "$HOME/.homebrew/bin/fish"; do [[ -x "$f" ]] && FISH="$f"; done
 [[ -z "$FISH" ]] && echo "fish isn't installed yet. In the terminal, choose Shell > Set Up fish."

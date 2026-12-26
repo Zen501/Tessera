@@ -3,6 +3,7 @@ import CoreGraphics
 import QuartzCore
 import SwiftUI
 import TerminalCore
+import TesseraLive
 
 /// Private window server call that kitty and others use for the blur behind a see-through window.
 /// If Apple ever removes it, the window is simply clear instead of frosted.
@@ -114,7 +115,7 @@ final class TerminalWindow: NSWindowController, NSWindowDelegate, NSTextFieldDel
 
     init(_ look: Appearance, directory: String?) {
         self.look = look
-        let w = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 900, height: 560), styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
+        let w = LiveWindow(contentRect: CGRect(x: 0, y: 0, width: 900, height: 560), styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
         super.init(window: w)
         w.titlebarAppearsTransparent = true
         w.titleVisibility = .hidden
@@ -550,6 +551,8 @@ final class TerminalWindow: NSWindowController, NSWindowDelegate, NSTextFieldDel
 
     func windowDidBecomeKey(_ note: Notification) { tab?.panes.values.forEach { $0.windowFocusChanged(true) } }
     func windowDidResignKey(_ note: Notification) { tab?.panes.values.forEach { $0.windowFocusChanged(false) } }
+    func windowDidMove(_ note: Notification) { (window as? LiveWindow)?.onMoved() }
+    func windowDidResize(_ note: Notification) { (window as? LiveWindow)?.onMoved() }
     func windowDidChangeScreen(_ note: Notification) { dress() }
     func windowShouldClose(_ sender: NSWindow) -> Bool { confirm(tabs.flatMap { $0.panes.values }) }
     func windowWillClose(_ note: Notification) {

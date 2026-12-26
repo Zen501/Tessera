@@ -283,11 +283,16 @@ public final class PopMenu {
 
     private func rightClicked(_ e: NSEvent) -> Bool {
         guard e.type == .rightMouseDown || e.modifierFlags.contains(.control), let w = e.window, !levels.contains(where: { $0.panel === w }) else { return false }
-        let here = places.allObjects.filter { v in
-            v.window === w && !v.isHiddenOrHasHiddenAncestor && v.visibleRect.contains(v.convert(e.locationInWindow, from: nil))
+        // Both: visibleRect leaves out what's scrolled away, but since macOS 14 it can reach past the view itself,
+        // over its neighbours. That made the menu of one app open on another.
+        let here = places.allObjects.compactMap { v -> (view: MenuPlaceView, size: CGFloat, away: CGFloat)? in
+            guard v.window === w, !v.isHiddenOrHasHiddenAncestor else { return nil }
+            let p = v.convert(e.locationInWindow, from: nil), b = v.bounds
+            guard b.contains(p), v.visibleRect.contains(p) else { return nil }
+            return (v, (b.width * b.height).rounded(), hypot(p.x - b.midX, p.y - b.midY))
         }
-        // The smallest one is the innermost.
-        guard let v = here.min(by: { $0.bounds.width * $0.bounds.height < $1.bounds.width * $1.bounds.height }) else { return false }
+        // The smallest one is the innermost. Between two of a size, the one whose middle is closer.
+        guard let v = here.min(by: { $0.size == $1.size ? $0.away < $1.away : $0.size < $1.size })?.view else { return false }
         let all = v.entries()
         guard !all.isEmpty else { return false }
         show(all, at: NSEvent.mouseLocation)

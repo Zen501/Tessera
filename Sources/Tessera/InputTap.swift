@@ -1,5 +1,7 @@
 import AppKit
+import ApplicationServices
 import CoreGraphics
+import Foundation
 import TesseraCore
 
 enum PointerEvent: Sendable {
@@ -11,12 +13,18 @@ enum PointerEvent: Sendable {
     case hover(CGPoint)
     /// The left button is down and moving, outside a Tessera drag.
     case dragging(CGPoint)
+    /// The infinite desktop itself is held, whatever lies under the pointer. `moved` and `ended` follow.
+    case grabbed(CGPoint)
     /// On the infinite desktop: the view should move this far.
     case pan(CGFloat, CGFloat)
 }
 
 /// Sees keys and mouse before any app does. It runs on its own thread: if the main thread were ever
 /// slow, typing in other apps must not slow down with it.
+///
+/// Every key and click of the whole Mac waits for this. So a guard on a third thread checks twice a second whether
+/// it's still allowed and Tessera still answers, and takes it out of the way otherwise. Only the guard ever puts it
+/// back: doing that right when macOS cuts it off is what freezes a Mac whose permission has just been taken away.
 final class InputTap: @unchecked Sendable {
     struct Key: Hashable { var code: UInt16; var modifiers: Modifiers }
     struct Table {
@@ -47,8 +55,24 @@ final class InputTap: @unchecked Sendable {
     private let onAction: @MainActor (Action) -> Void
     private let onPointer: @MainActor (PointerEvent) -> Void
 
+    /// The permission is gone, and Tessera has let go.
+    var onLost: @MainActor () -> Void = {}
+    /// Tessera hasn't answered for a long time. Comes on a thread of its own.
+    var onHung: @Sendable () -> Void = {}
+    /// Tessera hasn't answered for some seconds. It may still come back.
+    var onSlow: @Sendable () -> Void = {}
+
+    // Guarded by `lock`. `port` can hold events up, `hoverPort` only watches the pointer go by.
+    private var port: CFMachPort?, hoverPort: CFMachPort?, loop: CFRunLoop?
+    private var isFresh = true, isLocked = false
+    private var answeredAt: TimeInterval = 0, isAsked = false
+
+    // Only touched on the guard's queue.
+    private let guardQueue = DispatchQueue(label: "dev.tessera.input.guard", qos: .userInteractive)
+    private var guardTimer: DispatchSourceTimer?
+    private var watch = TapGuard(), dock: pid_t?, gaveUp = false, wasSlow = false
+
     // Only touched on the tap's thread.
-    private var port: CFMachPort?
     private var heldKeys: Set<UInt16> = []
     private var dragButton: Int?
     private var commandDownAt: TimeInterval?
@@ -67,34 +91,117 @@ final class InputTap: @unchecked Sendable {
     }
 
     func update(_ t: Table) { lock.withLock { table = t } }
+    func setLocked(_ l: Bool) { lock.withLock { isLocked = l } }
     func setPaused(_ p: Bool) { lock.withLock { paused = p } }
     func setCovered(_ c: Bool, game: Bool) { lock.withLock { covered = c; inGame = game } }
 
     /// Returns false if macOS refused, which means Accessibility permission is missing.
     func start() -> Bool {
-        let types: [CGEventType] = [.keyDown, .keyUp, .flagsChanged, .leftMouseDown, .leftMouseUp, .leftMouseDragged,
-                                    .rightMouseDown, .rightMouseUp, .rightMouseDragged, .mouseMoved, .scrollWheel]
-        let mask = types.reduce(CGEventMask(0)) { $0 | (CGEventMask(1) << CGEventMask($1.rawValue)) }
+        stop()
+        guard AXIsProcessTrusted() else { return false }
+        func mask(_ types: [CGEventType]) -> CGEventMask { types.reduce(CGEventMask(0)) { $0 | (CGEventMask(1) << CGEventMask($1.rawValue)) } }
+        let held = mask([.keyDown, .keyUp, .flagsChanged, .leftMouseDown, .leftMouseUp, .leftMouseDragged, .rightMouseDown, .rightMouseUp, .rightMouseDragged, .scrollWheel])
         let callback: CGEventTapCallBack = { _, type, event, context in
             guard let context else { return Unmanaged.passUnretained(event) }
             let tap = Unmanaged<InputTap>.fromOpaque(context).takeUnretainedValue()
             return tap.handle(type, event) ? nil : Unmanaged.passUnretained(event)
         }
         guard let port = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .headInsertEventTap, options: .defaultTap,
-                                           eventsOfInterest: mask, callback: callback,
+                                           eventsOfInterest: held, callback: callback,
                                            userInfo: Unmanaged.passUnretained(self).toOpaque()) else { return false }
-        self.port = port
-        let box = UncheckedBox(port)
-        let thread = Thread {
-            let source = CFMachPortCreateRunLoopSource(nil, box.value, 0)
-            CFRunLoopAddSource(CFRunLoopGetCurrent(), source, .commonModes)
-            CGEvent.tapEnable(tap: box.value, enable: true)
+        // Moving the pointer is never held up: this one only gets told about it.
+        let hoverPort = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .tailAppendEventTap, options: .listenOnly,
+                                          eventsOfInterest: mask([.mouseMoved]), callback: callback, userInfo: Unmanaged.passUnretained(self).toOpaque())
+        lock.withLock { self.port = port; self.hoverPort = hoverPort; isFresh = true; answeredAt = ProcessInfo.processInfo.systemUptime; isAsked = false }
+        let box = UncheckedBox([port, hoverPort].compactMap { $0 })
+        let thread = Thread { [self] in
+            // Whoever stopped it before it got here wins.
+            let goes = lock.withLock { () -> Bool in
+                guard self.port === box.value[0] else { return false }
+                loop = CFRunLoopGetCurrent()
+                return true
+            }
+            guard goes else { return }
+            for p in box.value {
+                CFRunLoopAddSource(CFRunLoopGetCurrent(), CFMachPortCreateRunLoopSource(nil, p, 0), .commonModes)
+                CGEvent.tapEnable(tap: p, enable: true)
+            }
             CFRunLoopRun()
         }
         thread.name = "Tessera input"
         thread.qualityOfService = .userInteractive
         thread.start()
+        guardQueue.async { [self] in
+            guardTimer?.cancel()
+            watch = TapGuard()
+            let t = DispatchSource.makeTimerSource(queue: guardQueue)
+            t.schedule(deadline: .now() + 0.5, repeating: 0.5)
+            t.setEventHandler { [weak self] in self?.check() }
+            guardTimer = t
+            t.resume()
+        }
         return true
+    }
+
+    /// Out of the way at once. Works from any thread, also when nothing else does any more.
+    func stop() {
+        let (ports, loop) = lock.withLock { () -> ([CFMachPort], CFRunLoop?) in
+            defer { port = nil; hoverPort = nil; self.loop = nil }
+            return ([port, hoverPort].compactMap { $0 }, self.loop)
+        }
+        for p in ports { CGEvent.tapEnable(tap: p, enable: false); CFMachPortInvalidate(p) }
+        if let loop { CFRunLoopStop(loop) }
+    }
+
+    /// macOS says that something about the permissions has changed.
+    func checkSoon() { for s in [0.0, 0.2, 0.6] { guardQueue.asyncAfter(deadline: .now() + s) { [weak self] in self?.check() } } }
+
+    private func check() {
+        let now = ProcessInfo.processInfo.systemUptime
+        let (port, silence, asks) = lock.withLock { () -> (CFMachPort?, TimeInterval, Bool) in
+            defer { if !isAsked { isAsked = true; answeredAt = max(answeredAt, now) } }
+            return (self.port, isAsked ? now - answeredAt : 0, !isAsked)
+        }
+        guard let port else { guardTimer?.cancel(); guardTimer = nil; return }
+        // Tessera's windows may cover the screen, and nobody could click them away. Leaving is better than a hard reset.
+        // The lock screen stays: a hang must not unlock the Mac.
+        if silence > 4 { if !wasSlow { wasSlow = true; onSlow() } } else { wasSlow = false }
+        if silence > 15, !gaveUp, !lock.withLock({ isLocked }) {
+            gaveUp = true
+            stop()
+            onHung()
+            return
+        }
+        if asks { DispatchQueue.main.async { [weak self] in self?.lock.withLock { self?.isAsked = false } } }
+        switch watch.step(now: now, isTrusted: AXIsProcessTrusted(), isRefused: isRefused(), silence: silence, isListening: CGEvent.tapIsEnabled(tap: port)) {
+        case .nothing:
+            // This one never holds anything up, so it can simply go on.
+            if !watch.isResting, let hover = lock.withLock({ hoverPort }), !CGEvent.tapIsEnabled(tap: hover) { CGEvent.tapEnable(tap: hover, enable: true) }
+        case .resume:
+            lock.withLock { isFresh = true }
+            CGEvent.tapEnable(tap: port, enable: true)
+        case .rest: CGEvent.tapEnable(tap: port, enable: false)
+        case .leave:
+            stop()
+            guardTimer?.cancel()
+            guardTimer = nil
+            let f = onLost
+            DispatchQueue.main.async { MainActor.assumeIsolated { f() } }
+        }
+    }
+
+    /// Right after the permission is taken away, macOS still says yes for a while. A real question is turned down at once.
+    /// The Dock gets it, because it always runs and always answers. Games and the like may turn it down for reasons of their own.
+    private func isRefused() -> Bool {
+        if dock == nil { dock = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.dock").first?.processIdentifier }
+        guard let dock else { return false }
+        let app = AXUIElementCreateApplication(dock)
+        AXUIElementSetMessagingTimeout(app, 0.25)
+        var value: CFTypeRef?
+        let answer = AXUIElementCopyAttributeValue(app, "AXRole" as CFString, &value)
+        // It may have been restarted since.
+        if answer != .success { self.dock = nil }
+        return answer == .apiDisabled
     }
 
     private func send(_ a: Action) { let f = onAction; DispatchQueue.main.async { MainActor.assumeIsolated { f(a) } } }
@@ -130,10 +237,15 @@ final class InputTap: @unchecked Sendable {
     /// Returns true to swallow the event.
     private func handle(_ type: CGEventType, _ event: CGEvent) -> Bool {
         if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
-            if let port { CGEvent.tapEnable(tap: port, enable: true) }
+            // The guard looks into why, and puts it back if all is well.
             return false
         }
-        let (table, paused, covered, inGame) = lock.withLock { (self.table, self.paused, self.covered, self.inGame) }
+        let (table, paused, covered, inGame, fresh) = lock.withLock { () -> (Table, Bool, Bool, Bool, Bool) in
+            defer { isFresh = false }
+            return (self.table, self.paused, self.covered, self.inGame, isFresh)
+        }
+        // What happened in between is unknown, so a drag or a held key from before is over.
+        if fresh { dragButton = nil; heldKeys = []; commandDownAt = nil }
         let mods = Self.modifiers(event.flags)
         let now = ProcessInfo.processInfo.systemUptime
 

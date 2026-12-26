@@ -18,29 +18,37 @@ final class SetupModel: ObservableObject {
     let permissions = Permissions()
     /// Brings the shell up behind this window, for the last page.
     var startShell: () -> Void = {}
+    /// Tessera's own bar and dock are up, so this has to lie above them.
+    var onReady: () -> Void = {}
     var finish: () -> Void = {}
 
     func go(_ step: Int) {
         guard let next = SetupStage(rawValue: stage.rawValue + step) else { if step > 0 { finish() }; return }
         jump(to: next)
     }
+    /// Out of here, at any time. Without the permission there's nothing to go to, so that means quitting.
+    func leave() { if permissions.canMoveWindows { finish() } else { NSApp.terminate(nil) } }
     func jump(to s: SetupStage) {
         // Nothing works without this one, so the last page has to wait for it.
         if s == .ready, !permissions.canMoveWindows { return }
         forward = s.rawValue >= stage.rawValue
         withAnimation(.spring(response: 0.55, dampingFraction: 0.86)) { stage = s }
-        if s == .ready { startShell() }
+        if s == .ready { startShell(); onReady() }
     }
 }
 
-/// The window of the first launch: the whole screen, until it's done.
+/// The window of the first launch. It fills the screen but is a window like any other: other apps, macOS's own
+/// questions and the other desktops stay within reach.
 @MainActor
 final class SetupWindow {
     private final class Window: NSWindow {
         override var canBecomeKey: Bool { true }
         override var canBecomeMain: Bool { true }
         override func constrainFrameRect(_ r: NSRect, to screen: NSScreen?) -> NSRect { r }
+        var onEscape: () -> Void = {}
+        override func cancelOperation(_ sender: Any?) { onEscape() }
     }
+    private var isAbove = false
     let setup = SetupModel()
     private let model: ShellModel
     private var window: Window?
@@ -54,17 +62,20 @@ final class SetupWindow {
 
     init(model: ShellModel, dock: DockModel, startIcon: @escaping () -> AnyView) { self.model = model; self.dock = dock; self.startIcon = startIcon }
 
-    func open(at stage: SetupStage) {
+    /// `above`: the shell is running already.
+    func open(at stage: SetupStage, above: Bool = false) {
         guard window == nil, let screen = NSScreen.screens.first else { window?.makeKeyAndOrderFront(nil); return }
         setup.stage = stage
         setup.leaving = false
         setup.finish = { [weak self] in self?.close() }
+        isAbove = above
+        setup.onReady = { [weak self] in self?.isAbove = true; self?.raise(NSApp.isActive) }
         setup.permissions.start()
         dock.apply(model.config)
         let w = Window(contentRect: screen.frame, styleMask: .borderless, backing: .buffered, defer: false)
         w.isReleasedWhenClosed = false
         w.animationBehavior = .none
-        w.collectionBehavior = [.canJoinAllSpaces, .stationary]
+        w.onEscape = { [weak self] in if self?.isAbove == true { self?.close() } }
         w.backgroundColor = model.look.theme.base
         let back = NSView(frame: CGRect(origin: .zero, size: screen.frame.size))
         back.wantsLayer = true
@@ -93,7 +104,7 @@ final class SetupWindow {
     }
 
     private func raise(_ up: Bool) {
-        window?.level = up ? NSWindow.Level(rawValue: NSWindow.Level.popUpMenu.rawValue - 1) : .normal
+        window?.level = up && isAbove ? NSWindow.Level(rawValue: NSWindow.Level.popUpMenu.rawValue - 1) : .normal
         if up { NSApp.presentationOptions = [.autoHideDock, .autoHideMenuBar] }
     }
 
@@ -243,7 +254,7 @@ struct SetupView: View {
                 Hello(look: look, animates: model.animates) { setup.go(1) }.transition(.opacity)
             } else {
                 VStack(spacing: 0) {
-                    StageBar(look: look, stage: setup.stage) { setup.jump(to: $0) }.padding(.horizontal, 40).padding(.top, 30)
+                    StageBar(look: look, stage: setup.stage) { setup.jump(to: $0) }.padding(.leading, 40).padding(.trailing, 62).padding(.top, 30)
                     ZStack {
                         page.id(setup.stage)
                             .transition(.asymmetric(insertion: .offset(x: slide * 70).combined(with: .opacity), removal: .offset(x: slide * -70).combined(with: .opacity)))
@@ -253,6 +264,12 @@ struct SetupView: View {
                     buttons.padding(.horizontal, 36).padding(.bottom, 30)
                 }
                 .frame(width: 880, height: 640)
+                .overlay(alignment: .topTrailing) {
+                    HoverButton(look: look, radius: 17, help: permissions.canMoveWindows ? "Close" : "Quit Tessera", action: { setup.leave() }) {
+                        Image(systemName: "xmark").font(.system(size: 13, weight: .bold)).foregroundStyle(look.dim).frame(width: 40, height: 40)
+                    }
+                    .padding(10)
+                }
                 .background(RoundedRectangle(cornerRadius: 40, style: .continuous).fill(look.base.opacity(look.glass ? 0.45 : 0.8)))
                 .background(RoundedRectangle(cornerRadius: 40, style: .continuous).fill(.ultraThinMaterial))
                 .overlay(RoundedRectangle(cornerRadius: 40, style: .continuous).strokeBorder(look.shine, lineWidth: 1))
@@ -744,5 +761,83 @@ struct StateGrid: View {
     private func light() {
         guard animates, lit.value < 14 else { return }
         after(0.13) { withAnimation(.spring(response: 0.35, dampingFraction: 0.6)) { lit.value += 1 }; light() }
+    }
+}
+
+/// After a new version macOS wants the permission again. A small window like any other: it never covers the Mac.
+@MainActor
+final class AskAgain {
+    private let model: ShellModel
+    private let permissions = Permissions()
+    private var window: PlainWindow?
+    private var wait: Timer?
+    var onAllowed: () -> Void = {}
+
+    init(model: ShellModel) { self.model = model }
+
+    func open(wasLost: Bool = false) {
+        let isNew = window == nil
+        let w = window ?? PlainWindow(size: AskAgainView.size, content: PanelHostingView(rootView: AskAgainView(model: model, permissions: permissions, wasLost: wasLost)))
+        window = w
+        w.appearance = NSAppearance(named: model.look.theme.isLight ? .aqua : .darkAqua)
+        if isNew { w.title = "Tessera"; w.center() }
+        NSApp.activate(ignoringOtherApps: true)
+        w.makeKeyAndOrderFront(nil)
+        guard wait == nil else { return }
+        // Just after it's switched off, macOS still says yes for a moment.
+        let since = Date()
+        wait = every(0.5) { [weak self] in
+            guard let self, AXIsProcessTrusted(), !wasLost || Date().timeIntervalSince(since) > 3 else { return }
+            self.wait?.invalidate()
+            self.wait = nil
+            self.window?.close()
+            self.window = nil
+            self.onAllowed()
+        }
+    }
+}
+
+private struct AskAgainView: View {
+    @ObservedObject var model: ShellModel
+    let permissions: Permissions
+    var wasLost = false
+    static let size = CGSize(width: 460, height: 400)
+    private var look: Look { model.look }
+
+    var body: some View {
+        VStack(spacing: 14) {
+            SignIcon(size: 58)
+            Text(L("Turn on Tessera again")).font(.system(size: 21, weight: .semibold))
+            Text(L(wasLost ? "Accessibility was switched off, so Tessera has let go of the mouse and keyboard. Turn it on again to go on, or quit Tessera." : "This is a new version, so macOS wants you to allow it once more. Until then Tessera changes nothing on your Mac.")).font(.system(size: 13)).foregroundStyle(look.dim).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
+            VStack(alignment: .leading, spacing: 10) {
+                step("1", "Click “Open Accessibility”")
+                step("2", "Turn on the switch next to Tessera")
+            }
+            .frame(maxWidth: .infinity, alignment: .leading).padding(14)
+            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(look.text.opacity(0.06)))
+            Text(L("Is the switch on already? Click the button again. It clears the old entry, then turn on the new one.")).font(.system(size: 11.5)).foregroundStyle(look.dim).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+            HStack(spacing: 12) {
+                PillButton(look: look, title: "Quit Tessera") { NSApp.terminate(nil) }
+                Spacer(minLength: 0)
+                PillButton(look: look, title: "Open Accessibility", filled: true) { permissions.allow("accessibility") }
+            }
+        }
+        .padding(24)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(DragHandle())
+        .foregroundStyle(look.text).background(look.base)
+        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(look.text.opacity(0.14), lineWidth: 1).allowsHitTesting(false))
+        .environment(\.colorScheme, look.theme.isLight ? .light : .dark)
+        .environment(\.layoutDirection, Strings.isRightToLeft ? .rightToLeft : .leftToRight)
+        .ignoresSafeArea()
+    }
+
+    private func step(_ n: String, _ text: String) -> some View {
+        HStack(spacing: 10) {
+            Text(n).font(.system(size: 12, weight: .bold)).foregroundStyle(look.onAccent).frame(width: 24, height: 24).background(Circle().fill(look.accent))
+            Text(L(text)).font(.system(size: 13, weight: .medium))
+        }
     }
 }

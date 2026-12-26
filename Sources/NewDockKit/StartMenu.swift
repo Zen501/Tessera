@@ -379,7 +379,7 @@ extension DockModel {
         out.append(MenuEntry("Show in Finder", symbol: "folder") { NSWorkspace.shared.activateFileViewerSelecting([app]) })
         if let running = runningApp(appKey(app)) {
             out += [.separator, MenuEntry("Close windows", symbol: "macwindow.badge.minus") { HostSpace.closeWindows?(running.processIdentifier) },
-                    MenuEntry("Quit", symbol: "xmark") { AppExit.quit(running) }, MenuEntry("Force quit", symbol: "bolt.fill") { _ = running.forceTerminate() }]
+                    MenuEntry(AppExit.title(running), symbol: "xmark") { AppExit.quit(running) }, MenuEntry("Force quit", symbol: "bolt.fill") { _ = running.forceTerminate() }]
         }
         return out
     }

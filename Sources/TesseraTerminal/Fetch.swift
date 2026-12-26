@@ -2,6 +2,7 @@ import Darwin
 import Foundation
 import TerminalCore
 import TesseraCore
+import TesseraProbe
 
 /// Collects what the greeting and the `tesserafetch` command show.
 enum Fetch {
@@ -77,18 +78,22 @@ enum Fetch {
       tesserafetch --keep cat.gif    use this picture from now on: here, in new windows,
                                      on the dashboard and on the lock screen
       tesserafetch --forget          back to Tessera's tiles
+      tesserafetch --cpu             what's inside this Mac's chip, like cpufetch
+      --retro                        with --cpu: plain letters
       --rows <number>                how tall the picture is
       --no-picture                   text only
     """
 
     static func run(_ words: [String]) -> Int32 {
-        var file: String?, rows: Int?, plain = false, rest = words[...]
+        var file: String?, rows: Int?, plain = false, chip = false, retro = false, rest = words[...]
         func fail(_ s: String) -> Int32 { FileHandle.standardError.write(Data("tesserafetch: \(s)\n".utf8)); return 1 }
         while let w = rest.popFirst() {
             switch w {
             case "-h", "--help": print(usage); return 0
             case "--forget": FetchPicture.remove()
             case "--no-picture": plain = true
+            case "--cpu": chip = true
+            case "--retro": retro = true
             case "--rows":
                 guard let n = rest.popFirst().flatMap({ Int($0) }), (3...60).contains(n) else { return fail("--rows needs a number from 3 to 60") }
                 rows = n
@@ -103,6 +108,12 @@ enum Fetch {
         }
         var size = winsize()
         let known = ioctl(1, UInt(TIOCGWINSZ), &size) == 0 && size.ws_col > 0, columns = known ? Int(size.ws_col) : 80
+        if chip {
+            var clocks = [UInt64](repeating: 0, count: 4)
+            let n = Int(tprobe_clocks(&clocks, 4))
+            print(Processor.mine(clocks: clocks.prefix(n).map(Double.init)).text(retro ? .retro : .fancy, columns: columns, colors: isatty(1) == 1), terminator: "")
+            return 0
+        }
         let cell = known && size.ws_xpixel > 0 && size.ws_row > 0 ? (width: Double(size.ws_xpixel) / Double(size.ws_col), height: Double(size.ws_ypixel) / Double(size.ws_row)) : (width: 8.0, height: 17.0)
         // Other terminals understand one of the two, or neither.
         let env = ProcessInfo.processInfo.environment, program = env["TERM_PROGRAM"] ?? "", kind = env["TERM"] ?? ""

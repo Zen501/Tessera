@@ -76,17 +76,26 @@ final class LyricsCenter: ObservableObject {
     @Published private(set) var line: Int?
     /// The player says where it is in the song, so the words can follow.
     @Published private(set) var follows = false
-    private var song = "", timer: Timer?, heard: (at: Double, when: TimeInterval)?, ticks = 0
-    private var known: [String: State] = [:]
+    private var song = "", timer: Timer?, heard: (at: Double, when: TimeInterval)?, ticks = 0, isAsking = false, hasAsked = false, wasPlaying = false
+    /// Shared, so the same song isn't looked up twice.
+    private static var known: [String: State] = [:]
     private weak var media: MediaCenter?
     /// The page with the words is the open one.
-    private var isShown = false, isOn = false
+    private var isShown = false
+    /// Whether words may be looked up.
+    private(set) var isOn = false
+    /// Your own words show up even when none may be looked up.
+    var showsOwn = false
+    /// Goes up whenever words of your own are saved or removed, so everybody looks again.
+    static var changes = 0
+    private var seen = 0
 
     func start(_ m: MediaCenter, on: Bool) {
         media = m
         isShown = true
+        if isOn != on { song = "" }
         isOn = on
-        guard on else { stop(); state = .off; return }
+        guard on || showsOwn else { stop(); state = .off; return }
         check()
         guard timer == nil else { return }
         timer = every(0.25) { [weak self] in self?.tick() }
@@ -95,15 +104,33 @@ final class LyricsCenter: ObservableObject {
     func leave() { isShown = false; stop() }
     func resume() { if isShown, let media { start(media, on: isOn) } }
 
+    /// Where the song is, to a fraction of a second.
+    var time: Double? {
+        guard let media, let h = heard else { return nil }
+        return h.at + (media.isPlaying ? ProcessInfo.processInfo.systemUptime - h.when : 0)
+    }
+
     private func tick() {
         ticks += 1
+        // No internet a moment ago: once more every half minute.
+        if state == .failed, ticks % 120 == 0 { song = "" }
+        if seen != Self.changes { seen = Self.changes; song = "" }
         check()
         guard let media, case .found(let l) = state, l.isTimed else { return }
         let now = ProcessInfo.processInfo.systemUptime
         // Asking the player costs a little, so in between it's counted.
-        if ticks % 8 == 0 || heard == nil {
-            heard = media.position().map { ($0.at, now) }
-            if follows != (heard != nil) { follows = heard != nil }
+        if media.isPlaying != wasPlaying { wasPlaying = media.isPlaying; hasAsked = false }
+        if ticks % 10 == 0 || !hasAsked, !isAsking {
+            hasAsked = true
+            isAsking = true
+            let mine = song
+            media.position { [weak self] p in
+                guard let self else { return }
+                self.isAsking = false
+                guard mine == self.song else { return }
+                self.heard = p.map { ($0.at, ProcessInfo.processInfo.systemUptime - 0.03) }
+                if self.follows != (p != nil) { self.follows = p != nil }
+            }
         }
         guard let h = heard else { if line != nil { line = nil }; return }
         let i = l.line(at: h.at + (media.isPlaying ? now - h.when : 0) + 0.2)
@@ -117,15 +144,25 @@ final class LyricsCenter: ObservableObject {
         song = key
         line = nil
         heard = nil
+        hasAsked = false
         if media.title.isEmpty { state = .waiting; return }
+        if let own = LyricsShelf.own.get(media.artist + "|" + media.title) { state = .found(own); return }
+        guard isOn else { state = .off; return }
         guard Lyrics.supports(source: media.source) else { state = .notSupported; return }
-        if let old = known[key] { state = old; return }
-        load(key, media.title, media.artist, again: 0)
+        if let old = Self.known[key] { state = old; return }
+        if let kept = LyricsShelf().get(media.artist + "|" + media.title) { Self.known[key] = .found(kept); state = .found(kept); return }
+        load(key, media.title, media.artist)
     }
 
-    private func load(_ key: String, _ title: String, _ artist: String, again: Int) {
+    private func load(_ key: String, _ title: String, _ artist: String) {
         state = .loading
-        let seconds = media?.position()?.of, asked = Lyrics.clean(title: title, artist: artist)
+        guard let media else { return }
+        media.position { [weak self] in self?.load(key, title, artist, seconds: $0?.of) }
+    }
+
+    private func load(_ key: String, _ title: String, _ artist: String, seconds: Double?) {
+        guard song == key else { return }
+        let asked = Lyrics.clean(title: title, artist: artist)
         Task { [weak self] in
             var found: Lyrics?, reached = false
             // First exactly, then by the title as it stands.
@@ -137,9 +174,10 @@ final class LyricsCenter: ObservableObject {
                 if let (data, _) = try? await URLSession.shared.data(for: r) { reached = true; found = Lyrics.best(from: data, seconds: seconds.flatMap { $0 > 5 ? $0 : nil }) }
             }
             let result = found.map { State.found($0) } ?? (reached ? State.none : State.failed)
+            if let found { LyricsShelf().keep(found, for: artist + "|" + title) }
             await MainActor.run {
                 guard let self, self.song == key else { return }
-                if result != .failed { if self.known.count > 60 { self.known = [:] }; self.known[key] = result }
+                if result != .failed { if Self.known.count > 60 { Self.known = [:] }; Self.known[key] = result }
                 withAnimation(FrameMotion.move) { self.state = result }
             }
         }
@@ -151,8 +189,8 @@ final class LyricsCenter: ObservableObject {
 final class FetchPictureModel: ObservableObject {
     @Published private(set) var picture: AnimatedPicture?
     private var stamp = ""
-    private let slot: FetchPicture
-    init(_ slot: FetchPicture) { self.slot = slot }
+    private let slot: FetchPicture, pixels: Int
+    init(_ slot: FetchPicture, pixels: Int = 720) { self.slot = slot; self.pixels = pixels }
 
     /// Also notices a picture that was set in the terminal.
     func refresh() {
@@ -161,23 +199,48 @@ final class FetchPictureModel: ObservableObject {
         guard key != stamp else { return }
         stamp = key
         guard let path else { picture = nil; return }
+        let pixels = pixels
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            let p = (try? Data(contentsOf: URL(fileURLWithPath: path))).flatMap { AnimatedPicture(data: $0, pixels: 720) }
+            let p = (try? Data(contentsOf: URL(fileURLWithPath: path))).flatMap { AnimatedPicture(data: $0, pixels: pixels) }
             DispatchQueue.main.async { [weak self] in MainActor.assumeIsolated { if self?.stamp == key { self?.picture = p } } }
         }
     }
 
-    func choose(_ notify: (String, String) -> Void) {
+    /// true when a picture was chosen.
+    @discardableResult
+    func choose(_ notify: (String, String) -> Void) -> Bool {
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [.image]
         panel.message = L("Choose a PNG, JPG or GIF. Tessera keeps a copy.")
         panel.level = .popUpMenu
         NSApp.activate(ignoringOtherApps: true)
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        do { try slot.keep(url.path) } catch { notify("This picture can't be used", (error as? FetchPicture.Problem)?.description ?? error.localizedDescription) }
+        guard panel.runModal() == .OK, let url = panel.url else { return false }
+        keep(url, notify)
+        return true
+    }
+
+    func keep(_ url: URL, _ notify: (String, String) -> Void) {
+        // SVG and the like: drawn once, and kept as a PNG.
+        var path = url.path
+        if !FetchPicture.types.contains(url.pathExtension.lowercased()), let drawn = Self.draw(url) { path = drawn }
+        do { try slot.keep(path) } catch { notify("This picture can't be used", (error as? FetchPicture.Problem)?.description ?? error.localizedDescription) }
         refresh()
     }
     func remove() { slot.remove(); refresh() }
+
+    private static func draw(_ url: URL) -> String? {
+        guard let image = NSImage(contentsOf: url), image.size.width > 0, image.size.height > 0 else { return nil }
+        let k = 512 / max(image.size.width, image.size.height), w = Int(image.size.width * k), h = Int(image.size.height * k)
+        guard let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: max(w, 1), pixelsHigh: max(h, 1), bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true,
+                                         isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0), let context = NSGraphicsContext(bitmapImageRep: rep) else { return nil }
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = context
+        image.draw(in: CGRect(x: 0, y: 0, width: w, height: h))
+        NSGraphicsContext.restoreGraphicsState()
+        let path = NSTemporaryDirectory() + "tessera-picture.png"
+        guard let png = rep.representation(using: .png, properties: [:]), (try? png.write(to: URL(fileURLWithPath: path))) != nil else { return nil }
+        return path
+    }
 }
 
 /// A picture that plays if it can move. Fills its frame.

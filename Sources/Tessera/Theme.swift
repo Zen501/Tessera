@@ -38,6 +38,11 @@ struct Theme {
         ("blossom", Theme(0xFFF4F1, 0xF8DFDA, 0x2B1A17, 0x8A6A64, 0x7A4A44, 0xC07A6E, light: true)),
     ]
 
+    /// Plain greys and one blue, for the Task Manager.
+    static func windows(light: Bool) -> Theme {
+        light ? Theme(0xF3F3F3, 0xFFFFFF, 0x1B1B1B, 0x5F5F5F, 0x005FB8, 0x0078D4, light: true) : Theme(0x202020, 0x2D2D2D, 0xFFFFFF, 0xC5C5C5, 0x60CDFF, 0x4CC2FF)
+    }
+
     static func named(_ name: String) -> Theme {
         if name == "auto" { return auto ?? named("petal") }
         if name == "custom" { return custom ?? named("blossom") }
@@ -62,6 +67,17 @@ struct Look {
         style = c.text("bar:style")
         rounding = c.number("decoration:rounding")
     }
+
+    static func windows(light: Bool) -> Look {
+        var l = Look()
+        l.theme = Theme.windows(light: light)
+        l.style = "windows"
+        l.rounding = 5
+        return l
+    }
+    var isWindows: Bool { style == "windows" }
+    /// The corners of small things.
+    var soft: CGFloat { min(rounding, 9) }
 
     var base: Color { Color(nsColor: theme.base) }
     var surface: Color { Color(nsColor: theme.surface) }
@@ -135,7 +151,7 @@ private struct PanelBackground: ViewModifier {
 extension View {
     /// A drawer's background. With Liquid Glass on, the desktop shows through it.
     @ViewBuilder
-    func drawerSurface(_ look: Look, _ shape: DrawerShape) -> some View {
+    func drawerSurface<S: Shape>(_ look: Look, _ shape: S) -> some View {
         if look.glass {
             #if compiler(>=6.2)
             if #available(macOS 26.0, *) { glassEffect(.regular.tint(look.base.opacity(0.4)), in: shape) } else { background(shape.fill(look.base.opacity(0.62))).background(shape.fill(.ultraThinMaterial)) }

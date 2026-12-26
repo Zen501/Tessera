@@ -40,6 +40,7 @@ struct BarView: View {
         HoverButton(look: look, help: "Start", action: { model.perform(.startMenu) }) {
             startIcon.frame(width: 24, height: 24)
         }
+        .popMenu { BarIcon.menu(model) }
     }
 
     private var workspaces: some View { WorkspacePill(model: model, display: display, cell: 22, vertical: false) }

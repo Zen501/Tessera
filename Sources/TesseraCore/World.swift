@@ -607,6 +607,8 @@ public final class World {
 
     // MARK: The infinite desktop
 
+    func reframe(_ id: WindowID, _ frame: CGRect) { windows[id]?.floatFrame = frame }
+
     func shift(_ ids: [WindowID], dx: CGFloat, dy: CGFloat) {
         for id in ids { if let f = windows[id]?.floatFrame { windows[id]?.floatFrame = f.offsetBy(dx: dx, dy: dy) } }
     }

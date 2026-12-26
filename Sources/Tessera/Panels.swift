@@ -16,12 +16,16 @@ final class PlainWindow: NSWindow {
         isReleasedWhenClosed = false
         contentView = content
     }
+    /// Keys nobody else in the window wanted. true when it was used.
+    var onKey: ((NSEvent) -> Bool)?
+    override func keyDown(with event: NSEvent) { if onKey?(event) != true { super.keyDown(with: event) } }
     // Windows without a title bar don't take the keyboard otherwise.
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { true }
     override func performClose(_ sender: Any?) { close() }
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         if event.modifierFlags.intersection([.command, .shift, .option, .control]) == .command, event.characters == "w" { close(); return true }
+        if event.modifierFlags.contains(.command), onKey?(event) == true { return true }
         return super.performKeyEquivalent(with: event)
     }
 }

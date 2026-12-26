@@ -2,6 +2,11 @@ import XCTest
 @testable import TesseraCore
 
 final class FetchPictureTests: XCTestCase {
+    func testEveryChipHasItsOwn() {
+        XCTAssertEqual(FetchPicture.chip("Apple M3 Pro").name, "chip-m3-pro"); XCTAssertEqual(FetchPicture.chip("Apple M5").name, "chip-m5")
+        XCTAssertEqual(FetchPicture.chip("Intel(R) Core(TM) i7-9750H CPU @ 2.60GHz").name, "chip-intel-core-i7-9750h-2-60ghz"); XCTAssertEqual(FetchPicture.chip("../..").name, "chip-mine")
+    }
+
     func testKeepReplaceRemove() throws {
         let root = NSTemporaryDirectory() + "fetch-\(UUID().uuidString)", fm = FileManager.default
         defer { try? fm.removeItem(atPath: root) }

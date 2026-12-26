@@ -25,17 +25,21 @@ public struct DrawerShape: Shape {
     public var tail: CGFloat
     /// 0 is inside the edge, 1 is open.
     public var depth: CGFloat = 1, spread: CGFloat = 1
+    /// For cutting off what's inside: does so only until the drawer is open.
+    public var loose = false
 
     public var animatableData: AnimatablePair<CGFloat, CGFloat> {
         get { AnimatablePair(depth, spread) }
         set { depth = newValue.first; spread = newValue.second }
     }
 
-    public init(edge: DrawerEdge, radius: CGFloat = 25, fillet: CGFloat = 22, tail: CGFloat = 80, depth: CGFloat = 1, spread: CGFloat = 1) {
+    public init(edge: DrawerEdge, radius: CGFloat = 25, fillet: CGFloat = 22, tail: CGFloat = 80, depth: CGFloat = 1, spread: CGFloat = 1, loose: Bool = false) {
+        self.loose = loose
         self.edge = edge; self.radius = radius; self.fillet = fillet; self.tail = tail; self.depth = depth; self.spread = spread
     }
 
     public func path(in r: CGRect) -> Path {
+        if loose, depth > 0.985, spread > 0.97 { return Path(r.insetBy(dx: -80, dy: -80)) }
         let flat = edge == .left || edge == .right
         let full = flat ? r.height : r.width, whole = flat ? r.width : r.height
         let length = full * min(max(0.4 + 0.6 * spread, 0.1), 1), depth = max(whole * self.depth, 0.5), start = (full - length) / 2

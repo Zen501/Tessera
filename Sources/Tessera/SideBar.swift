@@ -18,6 +18,7 @@ struct SideBarView: View {
             HoverButton(look: look, radius: 12, help: "Start", action: { model.perform(.startMenu) }) {
                 startIcon.frame(width: cell, height: cell)
             }
+            .popMenu { BarIcon.menu(model) }
             WorkspacePill(model: model, display: display, cell: cell - 4)
             HoverButton(look: look, radius: 10, help: "Layout: \(model.layoutName). Click to switch.", action: { model.perform(.setLayout(nil)) }) {
                 Image(systemName: model.layoutName == "master" ? "rectangle.lefthalf.inset.filled" : "rectangle.split.2x2")
@@ -76,7 +77,7 @@ struct SideBarView: View {
     private var clock: some View {
         Button { model.perform(.dashboard) } label: {
             VStack(spacing: 1) {
-                Image(systemName: "calendar").font(.system(size: 12, weight: .semibold)).padding(.bottom, 3)
+                Image(systemName: "calendar").font(.system(size: 12, weight: .semibold)).overlay(alignment: .topTrailing) { DueDot(notes: model.notes).offset(x: 5, y: -4) }.padding(.bottom, 3)
                 ForEach(Array(BarView.time(model.now, full: model.config.bool("bar:clock_24h")).split(separator: ":").enumerated()), id: \.offset) { _, part in
                     Text(part.count < 2 ? "0" + part : String(part))
                         .font(.system(size: 15, weight: .bold, design: .rounded)).monospacedDigit().contentTransition(.numericText())

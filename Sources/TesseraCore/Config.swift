@@ -87,6 +87,8 @@ public struct Config: Sendable {
         "infinite:bar": ("none", .choice(["always", "hover", "none"])),
         "infinite:click": ("enter", .choice(["enter", "stay"])),
         "infinite:extras": ("false", .bool),
+        "infinite:live_terminal": ("true", .bool),
+        "infinite:wheel": ("zoom", .choice(["zoom", "move"])),
         "infinite:glide": ("true", .bool),
         "infinite:edge_scroll": ("true", .bool),
         "visualizer:show": ("infinite", .choice(["never", "infinite", "always"])),
@@ -140,6 +142,8 @@ public struct Config: Sendable {
         "lock:background": ("wallpaper", .choice(["wallpaper", "solid"])),
         "lock:touch_id": ("true", .bool),
         "lock:media": ("true", .bool),
+        "lock:game": ("true", .bool),
+        "lock:game_sound": ("true", .bool),
         "lock:notifications": ("true", .bool),
         "battery:dim": ("true", .bool),
         "battery:dim_level": ("0.75", .number(0.2...1)),
@@ -162,6 +166,33 @@ public struct Config: Sendable {
         "frame:levels_on_change": ("true", .bool),
         "bar:clock_24h": ("true", .bool),
         "bar:icons": ("symbols", .choice(["symbols", "color", "numbers"])),
+        "notes:remind": ("true", .bool),
+        "dev:enabled": ("false", .bool),
+        "dev:task_page": ("processes", .choice(["processes", "performance", "history", "startup", "users", "details", "services"])),
+        "dev:task_speed": ("normal", .choice(["high", "normal", "low", "paused"])),
+        "dev:task_top": ("false", .bool),
+        "dev:task_groups": ("true", .bool),
+        "dev:task_compact": ("false", .bool),
+        "dev:cpu_look": ("picture", .choice(["picture", "fancy", "retro"])),
+        "dev:task_look": ("windows", .choice(["windows", "tessera"])),
+        "settings:see_through": ("0", .number(0...90)),
+        "settings:blur": ("true", .bool),
+        "about:name": ("", .text),
+        "about:drawing": ("false", .bool),
+        "about:see_through": ("0", .number(0...90)),
+        "lyrics:style": ("storm", .choice(["storm", "neon", "karaoke", "cover", "glass", "retro", "paper", "clear"])),
+        "lyrics:words": ("auto", .choice(["auto", "1", "2", "3", "4", "line"])),
+        "lyrics:capitals": ("auto", .choice(["auto", "yes", "no"])),
+        "lyrics:top": ("true", .bool),
+        "lyrics:speed": ("100", .number(50...250)),
+        "lyrics:see_through": ("0", .number(0...100)),
+        "lyrics:words_see_through": ("0", .number(0...90)),
+        "flex:cpu": ("", .text),
+        "flex:gpu": ("", .text),
+        "flex:disk": ("", .text),
+        "flex:disk_size": ("0", .number(0...99_999)),
+        "flex:memory": ("0", .number(0...99_999)),
+        "bar:logo_round": ("false", .bool),
         "bar:previews": ("true", .bool),
         "bar:workspaces": ("5", .number(1...10)),
         "updates:check": ("true", .bool),
@@ -386,7 +417,7 @@ public enum ConfigMigration {
     /// Brings a config from 0.1 up to date without touching what the user wrote. Returns nil if there's nothing to do.
     public static func upgrade(_ source: String) -> String? {
         var text = source
-        for step in [upgradeTo02, upgradeTo03, upgradeTo04, upgradeTo05, upgradeTo06, upgradeTo07, upgradeTo08, upgradeTo09] { text = step(text) ?? text }
+        for step in [upgradeTo02, upgradeTo03, upgradeTo04, upgradeTo05, upgradeTo06, upgradeTo07, upgradeTo08, upgradeTo09, upgradeTo093, upgradeTo094] { text = step(text) ?? text }
         return text == source ? nil : text
     }
 
@@ -440,6 +471,14 @@ public enum ConfigMigration {
             if old.text("launcher:style") == "newdock" { text = ConfigWriter.set("launcher:style", to: "drawer", in: text) }
         }
         return add(sectionsSince08, to: text)
+    }
+    /// 0.9.3 brought notes to the dashboard.
+    private static func upgradeTo093(_ source: String) -> String? {
+        source.contains("ready to type") || source.contains("Added by Tessera 0.9.3") ? nil : add(sectionsSince092, to: source)
+    }
+    /// 0.9.4 brought the tools for developers.
+    private static func upgradeTo094(_ source: String) -> String? {
+        source.contains("Windows-like Task Manager") || source.contains("Added by Tessera 0.9.4") ? nil : add(sectionsSince093, to: source)
     }
     private static func options(_ key: String) -> String { Config.options[key]?.value ?? "" }
 

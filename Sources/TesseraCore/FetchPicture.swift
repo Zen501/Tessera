@@ -3,9 +3,14 @@ import Foundation
 /// A picture you chose for one place in Tessera. It keeps a copy of its own,
 /// so it still works after the original has moved, and nothing else has to be read.
 public struct FetchPicture: Sendable {
-    /// Next to tesserafetch, and in the menu for locking and shutting down.
-    public static let fetch = FetchPicture(name: "fetch-picture"), session = FetchPicture(name: "session-picture")
+    /// Next to tesserafetch, in the menu for locking and shutting down, at the start of the bar, and in "About this Mac".
+    public static let fetch = FetchPicture(name: "fetch-picture"), session = FetchPicture(name: "session-picture"), bar = FetchPicture(name: "bar-picture"), mac = FetchPicture(name: "mac-picture")
     let name: String
+    /// Every chip has a picture of its own: "chip-m3-pro.png" is for the Apple M3 Pro.
+    public static func chip(_ name: String) -> FetchPicture {
+        let words = name.lowercased().split { !($0.isASCII && ($0.isLetter || $0.isNumber)) }.map(String.init).filter { !["apple", "r", "tm", "cpu"].contains($0) }
+        return FetchPicture(name: String((["chip"] + (words.isEmpty ? ["mine"] : words)).joined(separator: "-").prefix(80)))
+    }
     public static func current(in folder: String = folder) -> String? { fetch.current(in: folder) }
     @discardableResult
     public static func keep(_ path: String, in folder: String = folder) throws -> String { try fetch.keep(path, in: folder) }

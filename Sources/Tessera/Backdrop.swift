@@ -26,6 +26,11 @@ final class Backdrop {
 
     /// Above the desktop icons, below the widgets.
     static let level = Int(CGWindowLevelForKey(.desktopIconWindow)) + 1
+    /// Over the apps, for the infinite desktop that only shows pictures of them.
+    var isRaised = false {
+        didSet { if isRaised != oldValue { for s in surfaces.values { s.panel.level = level } } }
+    }
+    private var level: NSWindow.Level { isRaised ? Shield.level : NSWindow.Level(rawValue: Self.level) }
 
     /// Moving wallpapers are drawn in the theme's colours, so "auto" has to count as a new theme when they change.
     private var themeKey: String {
@@ -92,7 +97,7 @@ final class Backdrop {
     }
 
     private func make() -> Surface {
-        let panel = OverlayPanel(level: NSWindow.Level(rawValue: Self.level)), view = BackdropView(frame: .zero)
+        let panel = OverlayPanel(level: level), view = BackdropView(frame: .zero)
         panel.contentView = view
         NotificationCenter.default.addObserver(forName: NSWindow.didChangeOcclusionStateNotification, object: panel, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.updatePower() }
@@ -101,9 +106,9 @@ final class Backdrop {
     }
 
     /// How far the infinite desktop has moved under the main display.
-    func look(at camera: CGPoint) {
+    func look(at camera: CGPoint, zoom: CGFloat) {
         guard let id = NSScreen.screens.first?.displayID else { return }
-        surfaces[id]?.view.look(at: camera, endless: config.bool("desktop:infinite"))
+        surfaces[id]?.view.look(at: camera, zoom: zoom, endless: config.bool("desktop:infinite"))
     }
 
     /// Moving wallpapers rest when hidden and in Low Power Mode.
@@ -154,13 +159,17 @@ final class BackdropView: NSView {
         var menu: () -> Void = {}
         /// The desktop was scrolled or dragged by hand, in points to the right and down.
         var scrolled: (CGFloat, CGFloat) -> Void = { _, _ in }
+        /// The infinite desktop is held and moved.
+        var pointer: (PointerEvent) -> Void = { _ in }
     }
 
     let wallpaper = WallpaperView(frame: .zero)
     var actions = Actions()
     private let handle = CALayer(), dots = CALayer()
     /// Where things on the desktop are drawn, next to where they'd be without the infinite desktop.
-    private var shift = CGPoint.zero
+    private var shift = CGPoint.zero, zoom: CGFloat = 1, isEndless = false
+    /// Where the infinite desktop was taken hold of, and whether it has moved since.
+    private var held: (at: CGPoint, moves: Bool)?
     private static let spacing: CGFloat = 44
     private let top = NSView(frame: .zero)
     private var icons: DesktopIcons?
@@ -204,29 +213,37 @@ final class BackdropView: NSView {
     override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
         guard let icons, let files = sender.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL], !files.isEmpty else { return false }
         let p = convert(sender.draggingLocation, from: nil)
-        icons.dropped(files, at: CGPoint(x: p.x - shift.x, y: p.y - shift.y))
+        icons.dropped(files, at: CGPoint(x: (p.x - shift.x) / zoom, y: (p.y - shift.y) / zoom))
         return true
     }
 
     private func local(_ e: NSEvent) -> CGPoint {
         let p = convert(e.locationInWindow, from: nil)
-        return CGPoint(x: p.x - shift.x, y: p.y - shift.y)
+        return CGPoint(x: (p.x - shift.x) / zoom, y: (p.y - shift.y) / zoom)
     }
 
     // MARK: The infinite desktop
 
     /// Icons move with the view. A field of dots shows the movement, and the wallpaper follows a little, as if it were further away.
-    func look(at camera: CGPoint, endless: Bool) {
-        shift = endless ? CGPoint(x: -camera.x, y: camera.y) : .zero
+    func look(at camera: CGPoint, zoom z: CGFloat, endless: Bool) {
+        isEndless = endless
+        zoom = endless ? z : 1
+        shift = endless ? BoardView(zoom: z, camera: camera, size: bounds.size).layerOffset : .zero
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        icons?.layer.setAffineTransform(CGAffineTransform(translationX: shift.x, y: shift.y))
+        icons?.layer.setAffineTransform(CGAffineTransform(a: zoom, b: 0, c: 0, d: zoom, tx: shift.x, ty: shift.y))
         if endless { drawDots() }
         dots.isHidden = !endless
-        let s = Self.spacing
+        // Dots that come too close together would only be a haze, so from further away there are fewer.
+        var k = zoom
+        while k < 0.7 { k *= 2 }
+        let s = Self.spacing * k
         func rest(_ v: CGFloat) -> CGFloat { let r = v.truncatingRemainder(dividingBy: s); return r < 0 ? r + s : r }
-        dots.frame = CGRect(x: rest(shift.x) - s, y: rest(shift.y) - s, width: bounds.width + s * 2, height: bounds.height + s * 2)
-        wallpaper.drift(endless ? shift : nil)
+        dots.anchorPoint = .zero
+        dots.bounds = CGRect(x: 0, y: 0, width: bounds.width / k + Self.spacing * 2, height: bounds.height / k + Self.spacing * 2)
+        dots.setAffineTransform(CGAffineTransform(scaleX: k, y: k))
+        dots.position = CGPoint(x: rest(shift.x) - s, y: rest(shift.y) - s)
+        wallpaper.drift(endless ? CGPoint(x: -camera.x, y: camera.y) : nil)
         CATransaction.commit()
     }
 
@@ -288,16 +305,34 @@ final class BackdropView: NSView {
         if dragging != nil { return }
         let adding = !event.modifierFlags.intersection([.command, .shift]).isEmpty
         if let icons, icons.down(local(event), clicks: event.clickCount, adding: adding) { actions.clicked(); return }
+        // Holding on to an empty place moves the infinite desktop. With shift or command it still draws a frame around icons.
+        if isEndless, !adding { icons?.up(local(event), adding: true); held = (pointer, false) }
         if event.clickCount == 2 { actions.doubleClicked() } else { actions.clicked() }
     }
 
     override func mouseDragged(with event: NSEvent) {
+        if let from = held {
+            let p = pointer
+            if !from.moves {
+                guard hypot(p.x - from.at.x, p.y - from.at.y) > 4 else { return }
+                held?.moves = true
+                actions.pointer(.grabbed(from.at))
+            }
+            NSCursor.closedHand.set()
+            actions.pointer(.moved(p))
+            return
+        }
         guard let d = dragging else { icons?.dragged(local(event)); return }
         actions.moveDivider(d, pointer)
         highlight(actions.divider(pointer) ?? d)
     }
 
     override func mouseUp(with event: NSEvent) {
+        if let from = held {
+            held = nil
+            if from.moves { NSCursor.arrow.set(); actions.pointer(.ended(pointer)) }
+            return
+        }
         guard dragging != nil else {
             icons?.up(local(event), adding: !event.modifierFlags.intersection([.command, .shift, .control]).isEmpty)
             return

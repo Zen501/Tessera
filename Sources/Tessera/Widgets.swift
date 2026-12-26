@@ -16,7 +16,7 @@ final class WidgetBoard {
 
     static let sizes: [(name: String, size: CGSize)] = [
         ("clock", CGSize(width: 270, height: 118)), ("system", CGSize(width: 250, height: 196)),
-        ("calendar", CGSize(width: 250, height: 236)), ("note", CGSize(width: 250, height: 190)),
+        ("calendar", CGSize(width: 250, height: 236)), ("note", CGSize(width: 290, height: 310)),
     ]
 
     init(model: ShellModel) { self.model = model }
@@ -24,7 +24,9 @@ final class WidgetBoard {
     /// Where widgets are now, so icons keep clear of them.
     var frames: [CGRect] { panels.values.filter(\.isVisible).map { $0.frame.offsetBy(dx: -shift.x, dy: -shift.y) } }
 
-    func look(at camera: CGPoint) {
+    func look(at camera: CGPoint, zoom: CGFloat) {
+        // They're windows of their own and can't shrink, so they wait until everything has its real size again.
+        for p in panels.values { let a: CGFloat = abs(zoom - 1) < 0.01 ? 1 : 0; if p.alphaValue != a { p.alphaValue = a; p.ignoresMouseEvents = a == 0 } }
         let new = endless ? CGPoint(x: -camera.x, y: camera.y) : .zero, d = CGPoint(x: new.x - shift.x, y: new.y - shift.y)
         guard d != .zero else { return }
         shift = new
@@ -35,6 +37,8 @@ final class WidgetBoard {
     private func saved(_ name: String) -> CGPoint? {
         (UserDefaults.standard.array(forKey: "widget." + name) as? [Double]).flatMap { $0.count == 2 ? CGPoint(x: $0[0], y: $0[1]) : nil }
     }
+
+    func setLevel(_ l: NSWindow.Level) { for p in panels.values { p.level = l } }
 
     func reset() {
         for (name, _) in Self.sizes { UserDefaults.standard.removeObject(forKey: "widget." + name) }
@@ -124,8 +128,8 @@ struct WidgetView: View {
         switch name {
         case "clock": clock
         case "system": system
-        case "calendar": MonthView(look: look, today: model.now).padding(14).frame(maxHeight: .infinity, alignment: .top).panel(look, radius: look.rounding + 2)
-        default: note
+        case "calendar": MonthView(look: look, today: model.now, marked: model.notes.book.days).padding(14).frame(maxHeight: .infinity, alignment: .top).panel(look, radius: look.rounding + 2)
+        default: NotesWidget(look: look, notes: model.notes, animates: model.animates)
         }
     }
 
@@ -148,19 +152,6 @@ struct WidgetView: View {
         }
         .padding(14)
         .panel(look, radius: look.rounding + 2)
-    }
-
-    private var note: some View {
-        TextEditor(text: Binding(get: { model.note }, set: { model.note = $0 }))
-            .font(.system(size: 13))
-            .scrollContentBackground(.hidden)
-            .padding(.horizontal, 10).padding(.top, 22).padding(.bottom, 10)
-            .overlay(alignment: .top) {
-                // Something to hold on to, since dragging inside the text selects it.
-                Capsule().fill(look.text.opacity(0.25)).frame(width: 36, height: 4).padding(.top, 9)
-            }
-            .panel(look, radius: look.rounding + 2)
-            .accessibilityLabel("Note")
     }
 
     private func meter(_ name: String, _ value: Double) -> some View {

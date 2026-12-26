@@ -1,6 +1,6 @@
 # Helping with Tessera
 
-1. Run `swift test`. The tests cover `TesseraCore`, `TerminalCore` and `TerminalPTY`.
+1. Run `swift test`. The tests cover `TesseraCore`, `TerminalCore`, `TerminalPTY` and `TesseraProbe`.
 2. Build with `Install Tessera.command` and try your change on a real Mac.
 3. Open a pull request that says what changes for the person using it.
 

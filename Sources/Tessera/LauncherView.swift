@@ -29,6 +29,10 @@ final class LauncherModel: ObservableObject {
     /// Brings an open app to where you are. Returns false when it isn't open.
     var focus: (String) -> Bool = { _ in false }
 
+    var addTodo: (String) -> Void = { _ in }
+    var findNotes: (String) -> [Notebook.Note] = { _ in [] }
+    var openNote: (UUID) -> Void = { _ in }
+
     private var apps: [InstalledApp] = []
     private var commands: [(name: String, symbol: String, run: @MainActor () -> Void)] = []
     var close: () -> Void = {}
@@ -90,6 +94,14 @@ final class LauncherModel: ObservableObject {
         }
         openCount = 0
         var out: [LauncherResult] = []
+        // "+ call Ahmed" writes it down.
+        if q.hasPrefix("+") {
+            let text = q.dropFirst().trimmingCharacters(in: .whitespaces)
+            if !text.isEmpty, Calculator.evaluate(q) == nil {
+                results = [LauncherResult(id: "todo", name: text, detail: L("Press Return to add it to your to-dos"), icon: .symbol("plus.circle.fill")) { [weak self] in self?.addTodo(text) }]
+                return
+            }
+        }
         if let value = Calculator.evaluate(q) {
             let text = Calculator.format(value)
             out.append(LauncherResult(id: "calc", name: text, detail: L("Press Return to copy"), icon: .symbol("equal.circle.fill")) {
@@ -107,12 +119,25 @@ final class LauncherModel: ObservableObject {
             }
         }
         out += scored.sorted { $0.score > $1.score }.prefix(24).map(\.result)
+        if q.count > 1 {
+            for n in findNotes(q).prefix(4) {
+                out.append(LauncherResult(id: "note." + n.id.uuidString, name: n.title, detail: L("Note"), icon: .symbol("note.text")) { [weak self] in self?.openNote(n.id) })
+            }
+        }
         var web = URLComponents(string: "https://duckduckgo.com/")!
         web.queryItems = [URLQueryItem(name: "q", value: q)]
         if let url = web.url {
             out.append(LauncherResult(id: "web", name: L("Search the web for “%@”", q), detail: "DuckDuckGo", icon: .symbol("globe")) { NSWorkspace.shared.open(url) })
         }
         results = out
+    }
+
+    /// Sorts the grid again and stays on the app you were on.
+    func openAppsChanged() {
+        guard query.trimmingCharacters(in: .whitespaces).isEmpty, !results.isEmpty else { return }
+        let on = results.indices.contains(selected) ? results[selected].id : nil
+        refresh()
+        selected = results.firstIndex { $0.id == on } ?? 0
     }
 
     func run(_ r: LauncherResult) { close(); r.run() }

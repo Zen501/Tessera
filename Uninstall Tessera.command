@@ -1,8 +1,10 @@
 #!/bin/zsh
-# Removes Tessera and its terminal. Your config in ~/.config/tessera stays.
+# Removes Tessera and its terminal. Your config in ~/.config/tessera and your notes stay.
 if pgrep -x Tessera >/dev/null; then
     pkill -TERM -x Tessera   # puts windows and the Dock back on its way out
     for _ in {1..20}; do pgrep -x Tessera >/dev/null || break; sleep 0.5; done
+    # Taking the permission from a running copy could freeze the mouse and keyboard, so it has to be gone by then.
+    pgrep -x Tessera >/dev/null && { pkill -KILL -x Tessera; sleep 1; }
 fi
 if defaults read dev.tessera.shell savedDockSettings >/dev/null 2>&1; then
     # Tessera didn't get to restore the Dock itself, so do it from the settings it saved.
@@ -22,7 +24,10 @@ fi
 tccutil reset Accessibility dev.tessera.shell >/dev/null 2>&1
 defaults delete dev.tessera.shell 2>/dev/null
 defaults delete dev.tessera.terminal 2>/dev/null
-rm -rf "$HOME/Applications/Tessera.app" "$HOME/Applications/Tessera Terminal.app" "$HOME/Library/Caches/dev.tessera.shell"
+# What sites kept in the browser goes with it.
+defaults delete dev.tessera.browser 2>/dev/null
+rm -rf "$HOME/Library/WebKit/dev.tessera.browser" "$HOME/Library/HTTPStorages/dev.tessera.browser" "$HOME/Library/HTTPStorages/dev.tessera.browser.binarycookies" "$HOME/Library/Caches/dev.tessera.browser" "$HOME/Library/Cookies/dev.tessera.browser.binarycookies"
+rm -rf "$HOME/Applications/Tessera.app" "$HOME/Applications/Tessera Terminal.app" "$HOME/Applications/Tessera Browser.app" "$HOME/Library/Caches/dev.tessera.shell"
 [[ -L "$HOME/.local/bin/tessera" ]] && rm "$HOME/.local/bin/tessera"
 [[ -L "$HOME/.local/bin/tesserafetch" ]] && rm "$HOME/.local/bin/tesserafetch"
-echo "Tessera is removed. Your config is still in ~/.config/tessera."
+echo "Tessera is removed. Your config is still in ~/.config/tessera, your notes in ~/Library/Application Support/Tessera, and the browser's favorites in ~/Library/Application Support/Tessera Browser."

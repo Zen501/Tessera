@@ -34,6 +34,19 @@ enum Shell {
         do { try p.run() } catch { NSLog("Tessera: could not run '\(command)': \(error)") }
     }
 
+    /// Whether a tool says it worked.
+    static func works(_ path: String, _ arguments: [String]) -> Bool {
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: path)
+        p.arguments = arguments
+        p.standardInput = FileHandle.nullDevice
+        p.standardOutput = FileHandle.nullDevice
+        p.standardError = FileHandle.nullDevice
+        do { try p.run() } catch { return false }
+        p.waitUntilExit()
+        return p.terminationStatus == 0
+    }
+
     @discardableResult
     static func tool(_ path: String, _ arguments: [String]) -> String {
         let p = Process(), out = Pipe()

@@ -219,7 +219,7 @@ struct LockView: View {
 
     private func center(_ k: CGFloat) -> some View {
         VStack(spacing: 30 * k) {
-            clock(k)
+            DinoStage(look: look, moves: model.animates, play: state.dino) { clock(k) }
             ZStack {
                 SoftHexagon().fill(look.surface.opacity(0.9))
                 if let p = state.picture { Image(nsImage: p).resizable().scaledToFill().frame(width: 236 * k, height: 158 * k).clipShape(SoftHexagon()) }
@@ -310,7 +310,8 @@ struct LockView: View {
                     }
                 }
             }
-            if model.config.bool("lock:notifications") { card { messages }.frame(maxHeight: 360 * k) }
+            if model.config.bool("lock:game") { card { DinoCard(look: look, moves: model.animates, play: state.dino) } }
+            if model.config.bool("lock:notifications"), !plays || !model.history.isEmpty { card { messages }.frame(maxHeight: 360 * k) }
         }
     }
 
@@ -318,11 +319,13 @@ struct LockView: View {
         WaterTile(look: look, symbol: symbol, name: name, value: value, activity: activity ?? value, moves: model.animates)
     }
 
+    private var plays: Bool { model.config.bool("lock:game") }
+
     /// Tessera's own messages. Apps can't read each other's notifications on a Mac.
     private var messages: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text(model.history.isEmpty ? L("No messages") : L("Messages: %@", "\(model.history.count)")).font(.system(size: 13, weight: .semibold)).foregroundStyle(look.dim)
-            ForEach(model.history.suffix(5).reversed()) { t in
+            ForEach(model.history.suffix(plays ? 2 : 5).reversed()) { t in
                 HStack(alignment: .top, spacing: 10) {
                     Image(systemName: t.symbol).foregroundStyle(look.accent).frame(width: 20)
                     VStack(alignment: .leading, spacing: 1) {

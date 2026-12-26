@@ -61,13 +61,36 @@ final class WindowManager {
     private var speed = CGPoint.zero, lastPan = 0.0
     private var glides = true, edgeScrolls = true
 
+    /// The infinite desktop shows pictures. The real windows stay where they are, and nothing asks them to move.
+    private(set) var showsBoard = false
+    /// The model behind the pictures changed.
+    var onBoard: (() -> Void)?
+    /// How far away the board is seen from.
+    var boardZoom: () -> CGFloat = { 1 }
+    private var calmUntil: TimeInterval = 0
+    /// These windows go where the board says by themselves.
+    var liveIDs: () -> Set<WindowID> = { [] }
+    /// Pulled to another size: by which edges, and until when the old size may still come in.
+    private var shaped: [WindowID: (edges: BoardEdges, until: TimeInterval)] = [:]
+    /// A window took its new size.
+    var onShaped: () -> Void = {}
+
     /// Anything the bar, taskbar or widgets show may have changed.
     var onChange: (() -> Void)?
 
     // MARK: Lifecycle
 
     func configure(_ c: Config, theme: Theme) {
+        let wasBoard = showsBoard, seen = wasBoard ? [:] : world.placement().visible
+        showsBoard = c.bool("desktop:infinite") && c.text("infinite:click") == "enter" && c.bool("desktop:enabled")
         world.configure(World.Settings(c), rules: c.rules)
+        if showsBoard, !wasBoard {
+            coast.stop()
+            // Some windows are a little bigger than their tile. The pictures have to lie exactly on them.
+            for id in seen.keys { if let r = settled[id], !mover.isMoving(id) { world.setFloatFrame(id, r) } }
+        }
+        // Coming back, the pictures do the flying and the windows are there already when they land.
+        if wasBoard, !showsBoard { calmUntil = ProcessInfo.processInfo.systemUptime + 0.5 }
         let seconds = Double(c.number("animations:duration")) / 1000
         mover.style = c.bool("animations:enabled") && seconds > 0 ? SpringStyle(named: c.text("animations:style"), duration: seconds) : nil
         preview.style(color: theme.accentA, radius: c.number("decoration:rounding"))
@@ -87,7 +110,9 @@ final class WindowManager {
             self?.border.expect(id, rect)
         }
         mover.onSettled = { [weak self] id, rect in
-            guard let self, self.targets[id] != nil else { return }
+            guard let self else { return }
+            if self.showsBoard { self.tookSize(id, rect); return }
+            guard self.targets[id] != nil else { return }
             self.settled[id] = self.keepOffBars(id, rect)
             self.border.expect(id, rect)
         }
@@ -186,11 +211,12 @@ final class WindowManager {
     // MARK: Scanning
 
     /// Lists windows front to back. `all` includes ones that aren't on screen.
-    private nonisolated static func windowList(all: Bool) -> [(id: WindowID, frame: CGRect)] {
+    /// On the infinite desktop the windows of Tessera's own terminal lie higher than normal ones, so they're let in by `own`.
+    private nonisolated static func windowList(all: Bool, own: Set<pid_t> = []) -> [(id: WindowID, frame: CGRect)] {
         let options: CGWindowListOption = all ? [.optionAll, .excludeDesktopElements] : [.optionOnScreenOnly, .excludeDesktopElements]
         let list = CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[String: Any]] ?? []
         return list.compactMap { w in
-            guard (w["kCGWindowLayer"] as? NSNumber)?.intValue == 0, let n = w["kCGWindowNumber"] as? NSNumber,
+            guard (w["kCGWindowLayer"] as? NSNumber)?.intValue == 0 || (w["kCGWindowOwnerPID"] as? NSNumber).map({ own.contains($0.int32Value) }) == true, let n = w["kCGWindowNumber"] as? NSNumber,
                   let b = w["kCGWindowBounds"] as? NSDictionary, let r = CGRect(dictionaryRepresentation: b as CFDictionary) else { return nil }
             return (n.uint32Value, r)
         }
@@ -215,6 +241,8 @@ final class WindowManager {
         return out
     }
 
+    private var ownPids: Set<pid_t> { Set(proxies.values.filter { AppController.ownIDs.contains($0.bundleID) }.map(\.pid)) }
+
     private func updateCovering() {
         let now = findCovering()
         if now != covering { covering = now; onChange?() }
@@ -232,7 +260,7 @@ final class WindowManager {
         let hiddenApps = Set(running.filter(\.isHidden).map(\.processIdentifier))
 
         let collector = Collector(), group = DispatchGroup()
-        let onScreen = Dictionary(Self.windowList(all: false).map { ($0.id, $0.frame) }, uniquingKeysWith: { a, _ in a })
+        let onScreen = Dictionary(Self.windowList(all: false, own: ownPids).map { ($0.id, $0.frame) }, uniquingKeysWith: { a, _ in a })
         for proxy in proxies.values where !hiddenApps.contains(proxy.pid) {
             group.enter()
             proxy.queue.async { collector.add(proxy.pid, proxy.snapshot(onScreen: onScreen)); group.leave() }
@@ -279,7 +307,7 @@ final class WindowManager {
             if originals[w.info.id] == nil { originals[w.info.id] = w.info.frame }
         }
 
-        let existing = Set(Self.windowList(all: true).map(\.id))
+        let existing = Set(Self.windowList(all: true, own: ownPids).map(\.id))
         let before = Set(world.windows.keys), places = world.placement().visible
         world.sync(present: seen.map(\.info)) { existing.contains($0) ? .parked : .closed }
         let now = Set(world.windows.keys)
@@ -346,6 +374,16 @@ final class WindowManager {
     private func noticeOutsideChanges(_ seen: [SeenWindow]) {
         let released = releasedAt
         releasedAt = nil
+        if showsBoard {
+            let live = liveIDs(), now = ProcessInfo.processInfo.systemUptime
+            for w in seen where !live.contains(w.info.id) && now > shaped[w.info.id]?.until ?? 0 && !parkedOffscreen.contains(w.info.id) && !mover.isMoving(w.info.id) {
+                let id = w.info.id, actual = w.info.frame
+                settled[id] = actual
+                guard !world.coversItself(id), let f = world.windows[id]?.floatFrame, abs(f.width - actual.width) > 2 || abs(f.height - actual.height) > 2 else { continue }
+                world.setFloatFrame(id, CGRect(origin: f.origin, size: actual.size))
+            }
+            return
+        }
         guard drag == nil, NSEvent.pressedMouseButtons & 1 == 0 else { releasedAt = released; return }
         for w in seen {
             let id = w.info.id, actual = w.info.frame
@@ -388,7 +426,8 @@ final class WindowManager {
         world.didFocus(id)
         // Chosen with ⌘Tab or in a dock: the view goes to it, unless enough of it shows already.
         if world.settings.infinite, NSEvent.pressedMouseButtons == 0, let m = world.monitors.first(where: { $0.id == world.workspaces[w.workspace]?.monitor }) {
-            let f = w.floatFrame, part = f.intersection(m.usable)
+            let away = showsBoard ? max(1 / boardZoom(), 1) - 1 : 0
+            let f = w.floatFrame, part = f.intersection(m.usable.insetBy(dx: -m.usable.width * away / 2, dy: -m.usable.height * away / 2))
             if part.isNull || part.width * part.height < f.width * f.height * 0.5 { world.bringIntoView(id) }
         }
     }
@@ -408,9 +447,18 @@ final class WindowManager {
 
     private func apply(animated: Bool = true, raise: Bool = false, live: Bool = false, slide: CGVector? = nil) {
         guard started, !isPaused, !isAway, !world.monitors.isEmpty else { return }
+        if showsBoard, world.coveredMonitors.isEmpty {
+            if bordered != nil { bordered = nil; border.hide() }
+            noteCamera(glides: animated && !live)
+            onBoard?()
+            onChange?()
+            return
+        }
+        let animated = animated && ProcessInfo.processInfo.systemUptime > calmUntil
         let p = world.placement()
 
-        for (id, rect) in p.visible {
+        let onTheirOwn = liveIDs()
+        for (id, rect) in p.visible where !onTheirOwn.contains(id) {
             guard let h = handles[id] else { continue }
             let wasHidden = parkedOffscreen.remove(id) != nil
             if targets[id] == rect, !wasHidden { continue }
@@ -436,10 +484,53 @@ final class WindowManager {
             for id in p.above { if let h = handles[id] { raiseOnly(h) } }
         }
         updateBorder(p)
-        let now = world.monitors.first.flatMap { world.workspaces[$0.workspace]?.camera } ?? .zero
-        if now != camera { camera = now; onCamera?(now, animated && !live) }
-        onChange?()
+        noteCamera(glides: animated && !live)
+        // While something follows the pointer, names and lists stay the same.
+        if !live { onChange?() }
     }
+
+    private func noteCamera(glides: Bool) {
+        let now = world.monitors.first.flatMap { world.workspaces[$0.workspace]?.camera } ?? .zero
+        if now != camera { camera = now; onCamera?(now, glides) }
+    }
+
+    // MARK: The board
+
+    /// Looks somewhere else on the board. Only the view moves.
+    func lookOnBoard(_ monitor: UInt32, dx: CGFloat, dy: CGFloat) {
+        guard showsBoard else { return }
+        world.pan(on: monitor, dx: dx, dy: dy)
+        noteCamera(glides: false)
+    }
+    func carryOnBoard(_ id: WindowID, dx: CGFloat, dy: CGFloat) { if showsBoard { world.carry(id, dx: dx, dy: dy) } }
+    /// `f` is where the picture is now, from the top left of its display and before the view moved.
+    func shapeOnBoard(_ id: WindowID, _ f: CGRect, _ edges: BoardEdges, isDone: Bool) {
+        guard showsBoard, let w = world.windows[id], let ws = world.workspaces[w.workspace], let m = world.monitors.first(where: { $0.id == ws.monitor }) else { return }
+        world.shape(id, f.offsetBy(dx: m.frame.minX - ws.camera.x, dy: m.frame.minY - ws.camera.y))
+        guard isDone, !liveIDs().contains(id), let h = handles[id] else { return }
+        shaped[id] = (edges, ProcessInfo.processInfo.systemUptime + 1.5)
+        mover.move(id, h.proxy, h.element, from: nil, to: CGRect(origin: (settled[id] ?? w.info.frame).origin, size: f.size), animated: false)
+    }
+
+    /// Some apps don't get as small or as big as you'd like. Then the picture follows them.
+    private func tookSize(_ id: WindowID, _ actual: CGRect) {
+        if !parkedOffscreen.contains(id) { settled[id] = actual }
+        guard let s = shaped.removeValue(forKey: id), let f = world.windows[id]?.floatFrame else { return }
+        if abs(f.width - actual.width) > 2 || abs(f.height - actual.height) > 2 { world.shape(id, s.edges.resized(f, to: actual.size)) }
+        onBoard?()
+        onShaped()
+    }
+
+    /// One of the real windows was moved by hand, from the top left of the main display.
+    func movedOnBoard(_ id: WindowID, _ r: CGRect) {
+        guard showsBoard else { return }
+        world.shape(id, r)
+        onBoard?()
+    }
+
+    /// The real windows are normal ones again, and go where they belong like all others.
+    func landed() { if !showsBoard { targets = [:]; apply(animated: false) } }
+    func liftOnBoard(_ id: WindowID) { if showsBoard { world.didFocus(id) } }
 
     // MARK: The infinite desktop
 
@@ -501,6 +592,16 @@ final class WindowManager {
     }
 
     private func updateBorder(_ p: Placement) {
+        // Not around a window whose picture is still on its way.
+        if ProcessInfo.processInfo.systemUptime < calmUntil {
+            bordered = nil
+            border.hide()
+            after(0.55) { [weak self] in
+                guard let self, self.started, !self.isPaused, !self.isAway, !self.showsBoard, self.bordered == nil else { return }
+                self.updateBorder(self.world.placement())
+            }
+            return
+        }
         guard let id = world.focused, let rect = p.visible[id], let w = world.windows[id],
               world.workspaces[w.workspace]?.fullscreen?.id != id else { bordered = nil; border.hide(); return }
         bordered = id
@@ -684,6 +785,11 @@ final class WindowManager {
                         horizontal: p.x < frame.midX ? .left : .right, vertical: p.y < frame.midY ? .up : .down)
             apply()
             if world.settings.infinite, action == .move { coast.start() }
+        case .grabbed(let p):
+            guard world.settings.infinite, drag == nil else { return }
+            panning = p
+            speed = .zero
+            lastPan = ProcessInfo.processInfo.systemUptime
         case .pan(let x, let y): speed = .zero; pan(dx: x, dy: y)
         case .moved(let p):
             if let from = panning {

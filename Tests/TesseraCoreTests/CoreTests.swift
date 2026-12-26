@@ -425,7 +425,7 @@ final class ConfigTests: XCTestCase {
         XCTAssertNil(ConfigMigration.upgrade(new)); XCTAssertNil(ConfigMigration.upgrade(defaultConfig))
         // From 0.3: Apple's Terminal makes way for ours, and keys in use are left alone.
         let v3 = "$terminal = open -na Terminal\n$mainMod = ALT\nwallpaper {\n}\nframe {\n}\nbind = $mainMod, Q, exec, $terminal # mine\nbind = $mainMod, W, exec, open -a Safari\n", c3 = Config(ConfigMigration.upgrade(v3)!)
-        XCTAssertEqual(c3.problems, []); XCTAssertEqual(c3.binds.map(\.action), [.terminal, .exec("open -a Safari"), .dock, .wallpapers, .lock, .toggleInfinite, .home, .nextWallpaper, .previousWallpaper, .toggleDesktop])
+        XCTAssertEqual(c3.problems, []); XCTAssertEqual(c3.binds.map(\.action), [.terminal, .exec("open -a Safari"), .dock, .wallpapers, .lock, .toggleInfinite, .home, .nextWallpaper, .previousWallpaper, .toggleDesktop, .notes, .taskManager])
         XCTAssertEqual(Config(ConfigMigration.upgrade(v3.replacingOccurrences(of: "open -na Terminal", with: "open -na Ghostty"))!).binds.first?.action, .exec("open -na Ghostty"))
         let path = "/Users/sam/Pictures/My #1 photo, big.jpg"
         XCTAssertEqual(Config(ConfigWriter.set("wallpaper:path", to: path, in: defaultConfig)).text("wallpaper:path"), path)

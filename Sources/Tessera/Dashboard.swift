@@ -3,7 +3,7 @@ import NewDockKit
 import SwiftUI
 import TesseraCore
 
-/// The drawer at the top: four pages with a line that slides along under their names.
+/// The drawer at the top: five pages with a line that slides along under their names.
 struct DashboardView: View {
     static let size = CGSize(width: 920, height: 492)
     @ObservedObject var model: ShellModel
@@ -11,9 +11,8 @@ struct DashboardView: View {
     @ObservedObject var weather: WeatherCenter
     @ObservedObject var lyrics: LyricsCenter
     @StateObject private var picksCity = Local(false)
-    @StateObject private var tab = Local("home")
     @StateObject private var forward = Local(true)
-    private static let tabs = [("home", "Dashboard", "square.grid.2x2.fill"), ("media", "Media", "music.note"), ("performance", "Performance", "gauge.with.dots.needle.67percent"), ("weather", "Weather", "cloud.sun.fill")]
+    private static let tabs = [("home", "Dashboard", "square.grid.2x2.fill"), ("media", "Media", "music.note"), ("performance", "Performance", "gauge.with.dots.needle.67percent"), ("notes", "Notes", "checklist"), ("weather", "Weather", "cloud.sun.fill")]
 
     private var look: Look { model.look }
 
@@ -21,7 +20,7 @@ struct DashboardView: View {
         VStack(spacing: 14) {
             tabs
             ZStack {
-                page.id(tab.value)
+                page.id(model.dashboardTab)
                     .transition(.asymmetric(insertion: .offset(x: forward.value ? 60 : -60).combined(with: .opacity), removal: .opacity))
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -34,12 +33,13 @@ struct DashboardView: View {
 
     private var tabs: some View {
         GeometryReader { g in
-            let w = g.size.width / CGFloat(Self.tabs.count), i = CGFloat(Self.tabs.firstIndex { $0.0 == tab.value } ?? 0)
+            let w = g.size.width / CGFloat(Self.tabs.count), i = CGFloat(Self.tabs.firstIndex { $0.0 == model.dashboardTab } ?? 0)
             ZStack(alignment: .bottomLeading) {
                 look.text.opacity(0.1).frame(height: 1).allowsHitTesting(false)
                 HStack(spacing: 0) {
                     ForEach(Self.tabs, id: \.0) { id, name, symbol in
-                        TabButton(look: look, name: name, symbol: symbol, on: id == tab.value) { go(id) }.frame(width: w, height: 60)
+                        TabButton(look: look, name: name, symbol: symbol, on: id == model.dashboardTab) { go(id) }.frame(width: w, height: 60)
+                            .overlay(alignment: .top) { if id == "notes" { DueDot(notes: model.notes).offset(x: 15, y: 6) } }
                     }
                 }
                 UnevenLine().fill(look.accent).frame(width: 84, height: 4).offset(x: w * i + w / 2 - 42).allowsHitTesting(false)
@@ -49,19 +49,20 @@ struct DashboardView: View {
     }
 
     private func go(_ id: String) {
-        guard id != tab.value else { return }
+        guard id != model.dashboardTab else { return }
         let order = Self.tabs.map(\.0)
-        forward.value = (order.firstIndex(of: id) ?? 0) >= (order.firstIndex(of: tab.value) ?? 0)
-        withAnimation(model.animates ? FrameMotion.open : nil) { tab.value = id }
+        forward.value = (order.firstIndex(of: id) ?? 0) >= (order.firstIndex(of: model.dashboardTab) ?? 0)
+        withAnimation(model.animates ? FrameMotion.open : nil) { model.dashboardTab = id }
         if id == "weather" { weather.refresh(model.config) }
     }
 
     @ViewBuilder
     private var page: some View {
-        switch tab.value {
+        switch model.dashboardTab {
         case "media": mediaPage
         case "performance": performance
         case "weather": weatherPage
+        case "notes": NotesPage(model: model, notes: model.notes)
         default: home
         }
     }
@@ -86,7 +87,7 @@ struct DashboardView: View {
                 .frame(height: 168)
                 HStack(spacing: 12) {
                     card { bigClock }.frame(width: 100)
-                    card { MonthView(look: look, today: model.now) }
+                    card { MonthView(look: look, today: model.now, marked: model.notes.book.days) }
                     link("performance", "Performance") { bars }.frame(width: 96)
                 }
             }
@@ -181,7 +182,7 @@ struct DashboardView: View {
                         MediaButtons(look: look, media: media, size: showsLyrics ? 46 : 58)
                         lyricsButton
                     }
-                    if showsLyrics { LyricsView(look: look, lyrics: lyrics, animates: model.animates).transition(.opacity.combined(with: .offset(y: 30))) } else { Spacer(minLength: 0) }
+                    if showsLyrics { LyricsView(look: look, lyrics: lyrics, animates: model.animates, add: model.editLyrics).transition(.opacity.combined(with: .offset(y: 30))) } else { Spacer(minLength: 0) }
                     if media.count > 1 { sources }
                 }
             }
@@ -549,23 +550,25 @@ private struct LyricsView: View {
     let look: Look
     @ObservedObject var lyrics: LyricsCenter
     let animates: Bool
+    let add: () -> Void
 
     var body: some View {
         switch lyrics.state {
         case .off, .loading: note("music.quarternote.3", "Looking for the lyrics…")
         case .waiting: note("music.note", "Nothing playing")
-        case .notSupported: note("quote.bubble", "Not supported", "Lyrics work with Spotify, SoundCloud, Apple Music and other music players.")
-        case .none: note("quote.bubble", "No lyrics for this song")
-        case .failed: note("wifi.exclamationmark", "Can't reach lrclib.net")
+        case .notSupported: note("quote.bubble", "Not supported", "Lyrics work with Spotify, SoundCloud, Apple Music and other music players.", adds: true)
+        case .none: note("quote.bubble", "No lyrics for this song", adds: true)
+        case .failed: note("wifi.exclamationmark", "Can't reach lrclib.net", adds: true)
         case .found(let l): if l.isInstrumental { note("pianokeys", "Instrumental") } else { words(l) }
         }
     }
 
-    private func note(_ symbol: String, _ text: String, _ more: String = "") -> some View {
+    private func note(_ symbol: String, _ text: String, _ more: String = "", adds: Bool = false) -> some View {
         VStack(spacing: 10) {
             Image(systemName: symbol).font(.system(size: 30, weight: .medium)).foregroundStyle(look.accent)
             Text(L(text)).font(.system(size: 15, weight: .semibold))
             if !more.isEmpty { Text(L(more)).font(.system(size: 12)).foregroundStyle(look.dim).multilineTextAlignment(.center) }
+            if adds { PillButton(look: look, title: "Add my own…", action: add) }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }

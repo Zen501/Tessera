@@ -1,8 +1,13 @@
 import Foundation
 
 /// The words of a song with the time each line starts, from lrclib.net, which needs no account.
-public struct Lyrics: Equatable, Sendable {
-    public struct Line: Equatable, Sendable, Identifiable { public var id: Int, time: Double, text: String }
+public struct Lyrics: Equatable, Sendable, Codable {
+    public struct Word: Equatable, Sendable, Codable { public var time: Double, text: String }
+    public struct Line: Equatable, Sendable, Identifiable, Codable {
+        public var id: Int, time: Double, text: String
+        /// Some songs also say when every word is sung.
+        public var words: [Word] = []
+    }
     public var lines: [Line] = []
     /// false: only the words are known, not when they're sung.
     public var isTimed = false
@@ -22,8 +27,24 @@ public struct Lyrics: Equatable, Sendable {
             let words = rest.trimmingCharacters(in: .whitespaces)
             found += times.map { ($0, words) }
         }
-        lines = found.enumerated().sorted { ($0.element.0, $0.offset) < ($1.element.0, $1.offset) }.enumerated().map { Line(id: $0.offset, time: $0.element.element.0, text: $0.element.element.1) }
+        lines = found.enumerated().sorted { ($0.element.0, $0.offset) < ($1.element.0, $1.offset) }.enumerated().map { i, e in
+            let words = Self.words(e.element.1)
+            return Line(id: i, time: e.element.0, text: words.isEmpty ? e.element.1 : words.map(\.text).joined(separator: " "), words: words)
+        }
         isTimed = !lines.isEmpty
+    }
+
+    /// `<mm:ss.xx> word <mm:ss.xx> word`
+    private static func words(_ text: String) -> [Word] {
+        guard text.contains("<") else { return [] }
+        var out: [Word] = []
+        for part in text.components(separatedBy: "<").dropFirst() {
+            let f = part.components(separatedBy: ">"), t = f[0].split(separator: ":")
+            guard f.count == 2, t.count == 2, let m = Double(t[0]), let s = Double(t[1]) else { return [] }
+            let word = f[1].trimmingCharacters(in: .whitespaces)
+            if !word.isEmpty { out.append(Word(time: m * 60 + s, text: word)) }
+        }
+        return out
     }
 
     public init(plain text: String) {

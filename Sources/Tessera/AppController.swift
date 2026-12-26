@@ -12,6 +12,14 @@ import UniformTypeIdentifiers
 final class AppController: NSObject, NSApplicationDelegate {
     private let store = ConfigStore()
     private let model = ShellModel()
+    private lazy var devTools: DevTools = {
+        let d = DevTools(model)
+        d.usable = { [weak self] in self.map { $0.layout(of: $0.activeScreen).usable } ?? .zero }
+        d.media = { [weak self] in self?.newDock.media }
+        d.watchMedia = { [weak self] on in if on { self?.newDock.startMedia(for: "lyrics") } else { self?.newDock.stopMedia(for: "lyrics") } }
+        return d
+    }()
+    private var usedTools = false
     private let launcher = LauncherModel()
     private let windows = WindowManager()
     private var input: InputTap!
@@ -28,7 +36,9 @@ final class AppController: NSObject, NSApplicationDelegate {
     private var dockStrips: [UInt32: HoverStrip] = [:]
     /// Displays given over entirely to a game, a video or a full-screen window.
     private var covered: Set<UInt32> = []
-    nonisolated static let terminalID = "dev.tessera.terminal"
+    nonisolated static let terminalID = "dev.tessera.terminal", browserID = "dev.tessera.browser"
+    /// Tessera's own apps, which can stay real windows on the infinite desktop.
+    nonisolated static let ownIDs: Set<String> = [terminalID, browserID]
     private let library = WallpaperLibrary()
     private lazy var strip = WallpaperStripModel(library: library)
     private var wallpapers: Drawer!
@@ -52,6 +62,7 @@ final class AppController: NSObject, NSApplicationDelegate {
     private let launcherPanel = OverlayPanel(level: .popUpMenu)
     private let overviewPanel = OverlayPanel(level: .popUpMenu)
     private let toastPanel = OverlayPanel(level: .statusBar)
+    private let tray = ToastTray()
     private var settingsWindow: NSWindow?
     private lazy var setup = SetupWindow(model: model, dock: dockHost.dock, startIcon: { [weak self] in self?.startIcon() ?? AnyView(EmptyView()) })
     private let permissions = Permissions()
@@ -109,16 +120,55 @@ final class AppController: NSObject, NSApplicationDelegate {
         if !isNew { beginIfAllowed() }
         // A new build needs Accessibility again, so it goes straight to that page.
         guard isNew || !running else { return }
-        setup.open(at: isNew ? .hello : .privacy)
-        if isNew { return }
-        // The rest is set up already, so it goes on by itself.
-        var wait: Timer?
-        wait = every(0.5) { [weak self] in
-            guard AXIsProcessTrusted() else { return }
-            wait?.invalidate()
-            self?.setup.close()
-        }
+        if isNew { setup.open(at: .hello) } else { askAgain.open() }
     }
+
+    private lazy var askAgain: AskAgain = {
+        let a = AskAgain(model: model)
+        a.onAllowed = { [weak self] in
+            guard let self else { return }
+            // Back again after it was taken away.
+            if self.running, !self.leaving { self.hearsKeys = self.input.start(); self.queueRefresh() } else { self.beginIfAllowed() }
+        }
+        return a
+    }()
+    /// Runs while the main thread hangs, so it must not need it for anything.
+    private nonisolated static func giveUp() {
+        // Opens itself again, but not over and over.
+        let last = UserDefaults.standard.double(forKey: "lastGiveUp"), now = Date().timeIntervalSince1970
+        UserDefaults.standard.set(now, forKey: "lastGiveUp")
+        if now - last > 600 {
+            let p = Process()
+            p.executableURL = URL(fileURLWithPath: "/bin/sh")
+            p.arguments = ["-c", "while /bin/kill -0 \"$1\" 2>/dev/null; do /bin/sleep 0.3; done; exec /usr/bin/open \"$2\"", "sh", "\(getpid())", Bundle.main.bundleURL.path]
+            try? p.run()
+        }
+        // The Dock and the menu bar first, but not forever.
+        DockControl.queue.async { DockControl.restore(); MenuBarControl.restore(); _exit(1) }
+        Thread.sleep(forTimeInterval: 6)
+        _exit(1)
+    }
+
+    /// Writes down what Tessera is stuck in, so that it can be fixed. The file stays on this Mac.
+    private nonisolated static func noteFreeze() {
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/usr/bin/sample")
+        p.arguments = ["\(getpid())", "1", "-mayDie", "-file", NSHomeDirectory() + "/.config/tessera/last-freeze.txt"]
+        p.standardOutput = FileHandle.nullDevice
+        p.standardError = FileHandle.nullDevice
+        try? p.run()
+    }
+
+    /// Accessibility was switched off while Tessera runs. The mouse and the keyboard are free already.
+    private func lostPermission() {
+        guard !leaving else { return }
+        hearsKeys = false
+        closeOverlays()
+        newDock.hideFlyouts()
+        askAgain.open(wasLost: true)
+    }
+    /// Opened again while it still waits for the permission.
+    private func showWaiting() { if !setup.isOpen { askAgain.open() } }
 
     private static let setupKey = "setupDone"
     private func beginIfAllowed() { if !running, AXIsProcessTrusted() { begin() } }
@@ -127,6 +177,9 @@ final class AppController: NSObject, NSApplicationDelegate {
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard running, !leaving else { return .terminateNow }
         leaving = true
+        // First of all, so nothing can hold up the keyboard and mouse on the way out.
+        input.stop()
+        model.notes.save()
         closeOverlays()
         newDock.hideFlyouts()
         idle.stop()
@@ -172,15 +225,25 @@ final class AppController: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
-        if running { if desktopOn { openSettings() } else { perform(.toggleDesktop) } }
+        if running { if desktopOn { openSettings() } else { perform(.toggleDesktop) } } else { showWaiting() }
         return false
     }
 
     private func begin() {
-        input = InputTap(onAction: { [weak self] in self?.perform($0) }, onPointer: { [weak self] in self?.windows.pointer($0) })
+        input = InputTap(onAction: { [weak self] in self?.perform($0) }, onPointer: { [weak self] e in
+            guard let self else { return }
+            if self.shield.isOpen { self.shield.pointer(e) } else { self.windows.pointer(e) }
+        })
+        input.onLost = { [weak self] in self?.lostPermission() }
+        input.onHung = { @Sendable in AppController.giveUp() }
+        input.onSlow = { @Sendable in AppController.noteFreeze() }
         hearsKeys = input.start()
+        // Sent for any change in the list, so Tessera is out of the way before anybody notices.
+        DistributedNotificationCenter.default().addObserver(forName: Notification.Name("com.apple.accessibility.api"), object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.input.checkSoon() }
+        }
         if !hearsKeys {
-            model.notify("Shortcuts aren't working", "Turn Tessera off and on again in System Settings, Privacy & Security, Accessibility.", symbol: "exclamationmark.triangle.fill")
+            model.notify("Shortcuts aren't working", "Quit Tessera and open it again.", symbol: "exclamationmark.triangle.fill")
         }
         running = true
         AppExit.onStuck = { [weak self] app in
@@ -207,9 +270,9 @@ final class AppController: NSObject, NSApplicationDelegate {
         newDock.connect(focus: { [weak self] in self?.focusApp($0) ?? false }, closeWindows: { [weak self] in self?.windows.closeAll($0) })
         dockHost.dock.closeWindows = { [weak self] in self?.windows.closeAll($0) }
         dockHost.dock.settings = { [weak self] in self?.openSettings(tab: "panels") }
-        launcher.isOpen = { [weak self] path in self?.dockHost.dock.apps.contains { $0.path == path && $0.pid != nil } ?? false }
+        launcher.isOpen = { [weak self] path in self?.dockHost.dock.known(path)?.pid != nil }
         launcher.focus = { [weak self] path in
-            guard let self, let pid = self.dockHost.dock.apps.first(where: { $0.path == path })?.pid else { return false }
+            guard let self, let pid = self.dockHost.dock.known(path)?.pid else { return false }
             return self.focusApp(pid)
         }
         backdrop.sound.onProblem = { [weak self] in
@@ -220,7 +283,8 @@ final class AppController: NSObject, NSApplicationDelegate {
             guard let self else { return }
             self.cameraMotion.style = self.animation
             self.cameraMotion.go(to: p, animated: glides)
-            self.showMap()
+            // Zooming out shows more than a small map could.
+            if !self.windows.showsBoard { self.showMap() }
         }
         connectShield()
         connectPeek()
@@ -263,7 +327,7 @@ final class AppController: NSObject, NSApplicationDelegate {
     private func startLockAndIdle() {
         lockScreen.onChange = { [weak self] on in
             guard let self else { return }
-            if on { self.closeOverlays(); self.newDock.hideFlyouts(); self.newDock.startMedia() } else { self.newDock.stopMedia() }
+            if on { self.closeOverlays(); self.newDock.hideFlyouts(); self.newDock.startMedia(for: "lock") } else { self.newDock.stopMedia(for: "lock") }
             self.updatePause()
         }
         lockScreen.media = { [weak self] in self?.newDock.mediaView() ?? AnyView(EmptyView()) }
@@ -311,7 +375,8 @@ final class AppController: NSObject, NSApplicationDelegate {
             clicked: { [weak self] in self?.effects.ripple(at: NSEvent.mouseLocation); self?.newDock.hideFlyouts(); self?.closeOverlays() },
             doubleClicked: { [weak self] in self?.newDock.desktopDoubleClicked() },
             menu: { [weak self] in self?.desktopMenu() },
-            scrolled: { [weak self] in self?.windows.pan(dx: $0, dy: $1) })
+            scrolled: { [weak self] in self?.windows.pan(dx: $0, dy: $1) },
+            pointer: { [weak self] in self?.windows.pointer($0) })
     }
 
     // MARK: The infinite desktop
@@ -324,12 +389,14 @@ final class AppController: NSObject, NSApplicationDelegate {
     /// Moves icons, widgets and wallpaper. The windows are moved by WindowManager.
     private func moveDesktop(to p: CGPoint) {
         camera = p
-        backdrop.look(at: p)
-        widgets.look(at: p)
+        let main = NSScreen.screens.first?.displayID ?? 0, zoom = shield.isOpen ? shield.zoom(main) : 1
+        backdrop.look(at: p, zoom: zoom)
+        widgets.look(at: p, zoom: zoom)
+        if windows.showsBoard { shield.look(main, at: p) }
     }
 
     private func showMap() {
-        guard store.config.bool("desktop:infinite"), let screen = NSScreen.screens.first(where: { $0.displayID == windows.world.focusedMonitor }), !covered.contains(screen.displayID) else { return }
+        guard store.config.bool("desktop:infinite"), !windows.showsBoard, let screen = NSScreen.screens.first(where: { $0.displayID == windows.world.focusedMonitor }), !covered.contains(screen.displayID) else { return }
         refreshMap()
         let a = layout(of: screen).usable, size = MapView.size
         mapPanel.setFrame(CGRect(x: a.maxX - size.width - 14, y: a.minY + 14, width: size.width, height: size.height), display: true)
@@ -372,7 +439,7 @@ final class AppController: NSObject, NSApplicationDelegate {
         let command = FileManager.default.fileExists(atPath: NSHomeDirectory() + "/.local/bin/tessera")
         model.set(\.parts, [
             PartState(name: "Windows", detail: !running ? L("Waiting for Accessibility") : model.paused ? L("Paused") : L("Looking after %@", "\(count)"), symbol: "rectangle.split.2x2", health: !running ? .bad : model.paused ? .off : .good),
-            PartState(name: "Shortcuts", detail: hearsKeys ? L("%@ keys", "\(c.binds.count)") : L("Turn Accessibility off and on again"), symbol: "keyboard", health: hearsKeys ? .good : .bad),
+            PartState(name: "Shortcuts", detail: hearsKeys ? L("%@ keys", "\(c.binds.count)") : L("Quit Tessera and open it again"), symbol: "keyboard", health: hearsKeys ? .good : .bad),
             PartState(name: "Desktop", detail: L(c.bool("desktop:infinite") ? "Infinite" : "Tiles"), symbol: "macwindow", health: desktopOn ? .good : .off),
             PartState(name: "Bar and frame", detail: L(c.text("bar:position").capitalized), symbol: "menubar.rectangle", health: c.bool("bar:enabled") ? .good : .off),
             PartState(name: "NewDock", detail: L(c.bool("taskbar:enabled") ? "Taskbar and Start menu" : "Off"), symbol: "dock.rectangle", health: c.bool("taskbar:enabled") ? .good : .off),
@@ -418,25 +485,59 @@ final class AppController: NSObject, NSApplicationDelegate {
 
     private func connectShield() {
         shield.actions = ShieldView.Actions(
-            window: { [weak self] p in
-                guard let w = self?.windows, let id = w.window(at: p), let f = w.frame(of: id), let info = w.world.windows[id]?.info else { return nil }
-                return (id, f, info.title.isEmpty ? info.app : info.title, info.pid)
+            cards: { [weak self] in self?.windows.world.board(on: $0) ?? [] },
+            camera: { [weak self] in self?.windows.world.camera(on: $0) ?? .zero },
+            move: { [weak self] in self?.windows.lookOnBoard($0, dx: $1, dy: $2) },
+            looked: { [weak self] id in
+                guard let self else { return }
+                if id == NSScreen.screens.first?.displayID { self.moveDesktop(to: self.camera) } else { self.shield.look(id, at: self.windows.world.camera(on: id)) }
             },
+            carry: { [weak self] in self?.windows.carryOnBoard($0, dx: $1, dy: $2) },
+            lift: { [weak self] in self?.windows.liftOnBoard($0) },
+            shape: { [weak self] in self?.windows.shapeOnBoard($0, $1, $2, isDone: $3) },
+            focus: { [weak self] in self?.windows.focus($0) },
+            homes: { [weak self] in self?.windows.world.placement().visible ?? [:] },
             enter: { [weak self] in self?.goTo($0) },
-            pointer: { [weak self] in self?.windows.pointer($0) },
-            scrolled: { [weak self] in self?.windows.pan(dx: $0, dy: $1) },
-            clicked: { [weak self] in self?.effects.ripple(at: NSEvent.mouseLocation); self?.closeOverlays() },
+            clicked: { [weak self] in self?.closeOverlays() },
             menu: { [weak self] id in
                 guard let self else { return }
                 guard let id, let pid = self.windows.world.windows[id]?.info.pid else { self.desktopMenu(); return }
                 let app = NSRunningApplication(processIdentifier: pid)
                 PopMenu.shared.show([
-                    MenuEntry("Open", symbol: "arrow.up.forward.app") { self.goTo(id) }, .separator,
+                    .header(app?.localizedName ?? ""), MenuEntry("Open", symbol: "arrow.up.forward.app") { self.goTo(id) }, .separator,
                     MenuEntry("Close window", symbol: "xmark") { self.windows.close(id) },
-                    MenuEntry("Quit", symbol: "power") { AppExit.quit(app) },
+                    MenuEntry(AppExit.title(app), symbol: "power") { AppExit.quit(app) },
                     MenuEntry("Force quit", symbol: "bolt.fill") { _ = app?.forceTerminate() },
                 ])
+            },
+            ask: { [weak self] in
+                // macOS shows its question in a window, and that would be under the board.
+                self?.setOptions([("desktop:infinite", "false")])
+                after(0.7) {
+                    if !CGRequestScreenCaptureAccess(), let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture") { NSWorkspace.shared.open(url) }
+                }
             })
+        windows.liveIDs = { [weak self] in self?.shield.live.ids ?? [] }
+        windows.onShaped = { [weak self] in self?.shield.renew() }
+        shield.live.onMoved = { [weak self] in self?.windows.movedOnBoard($0, $1) }
+        shield.live.onLanded = { [weak self] in self?.windows.landed() }
+        windows.onBoard = { [weak self] in self?.shield.refresh() }
+        windows.boardZoom = { [weak self] in self?.shield.zoom(NSScreen.screens.first?.displayID ?? 0) ?? 1 }
+        shield.onRaise = { [weak self] up in
+            guard let self else { return }
+            self.backdrop.isRaised = up
+            self.deskFetch.level = self.deskLevel
+            self.widgets.setLevel(self.deskLevel)
+            self.moveDesktop(to: self.camera)
+        }
+    }
+
+    /// Just over the wallpaper, wherever that is.
+    private var deskLevel: NSWindow.Level { backdrop.isRaised ? Shield.level : NSWindow.Level(rawValue: Backdrop.level + 1) }
+
+    private var boardHabits: ShieldView.Habits {
+        let c = store.config, moves = c.bool("animations:enabled")
+        return .init(glides: moves && c.bool("infinite:glide"), edges: c.bool("infinite:edge_scroll"), wheelZooms: c.text("infinite:wheel") == "zoom", animates: moves, live: c.bool("infinite:live_terminal"))
     }
 
     // MARK: The small picture next to the bar
@@ -540,6 +641,15 @@ final class AppController: NSObject, NSApplicationDelegate {
         NSWorkspace.shared.openApplication(at: app, configuration: how)
     }
 
+    private func openBrowser() {
+        let home = URL(fileURLWithPath: NSHomeDirectory() + "/Applications/Tessera Browser.app")
+        guard let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "dev.tessera.browser") ?? (FileManager.default.fileExists(atPath: home.path) ? home : nil) else {
+            model.notify("Tessera Browser isn't installed", "Run Install Tessera.command again.", symbol: "globe")
+            return
+        }
+        NSWorkspace.shared.openApplication(at: app, configuration: NSWorkspace.OpenConfiguration())
+    }
+
     private var sharedColors = ""
 
     /// The terminal reads its colors from this file. It's in kitty's format, so kitty can include it as well.
@@ -603,9 +713,11 @@ final class AppController: NSObject, NSApplicationDelegate {
         }
     }
 
-    /// Tessera wears NewDock's icon.
-    /// NewDock's Start button with your own logo, if you use NewDock. Otherwise Tessera's own sign.
-    private func startIcon() -> AnyView { store.config.bool("taskbar:enabled") ? newDock.startIcon() : AnyView(SignIcon(size: 26)) }
+    /// Your own picture if you chose one. If not, NewDock's Start button while you use NewDock, and otherwise Tessera's own sign.
+    private func startIcon() -> AnyView {
+        let usual = store.config.bool("taskbar:enabled") ? newDock.startIcon() : AnyView(SignIcon(size: 26))
+        return AnyView(BarIcon(model: model, picture: model.barPicture, usual: usual, size: barSide == .top ? 24 : 30))
+    }
 
     private func applyDesktop() {
         let c = store.config
@@ -730,7 +842,7 @@ final class AppController: NSObject, NSApplicationDelegate {
         all.append(MenuEntry("On the desktop", symbol: "waveform", children: [("bars", "Sound bars"), ("water", "Water that moves to the sound"), ("matrix", "Matrix rain"), ("fetch", "tesserafetch")].map { v, name -> MenuEntry in
             set(name, "visualizer:style", v, also: alive, on: sound != "never" && style == v)
         } + [.separator, set("Never", "visualizer:show", "never"), set("On the infinite desktop", "visualizer:show", "infinite"), set("Always", "visualizer:show", "always", on: sound == "always")]))
-        if endless { all += [act("Zoom out", "minus.magnifyingglass", .overview), act("Back to the start", "house", .home)] } else { all.append(act("Switch tiling layout", "rectangle.split.2x2", .setLayout(nil))) }
+        if endless { all += [act(shield.isOpen ? "See everything" : "Zoom out", "minus.magnifyingglass", .overview)] + (shield.isOpen ? [MenuEntry("Real size", symbol: "1.magnifyingglass") { [weak self] in self?.shield.realSize() }] : []) + [act("Back to the start", "house", .home)] } else { all.append(act("Switch tiling layout", "rectangle.split.2x2", .setLayout(nil))) }
         all += [act("Open the terminal", "terminal", .terminal), act("Settings…", "gearshape", .settings), .separator,
                 act("Show the Mac desktop", "menubar.dock.rectangle", .toggleDesktop), act("Quit Tessera", "power", .exit)]
         PopMenu.shared.show(all, quick: quick)
@@ -853,6 +965,7 @@ final class AppController: NSObject, NSApplicationDelegate {
     private func lockChanged(_ now: Bool) { locked = now; updatePause() }
     private func updatePause() {
         let shut = locked || lockScreen.isLocked
+        input?.setLocked(shut)
         windows.setPaused(pausedByUser || shut)
         model.set(\.paused, pausedByUser)
         input?.setPaused(shut)
@@ -880,10 +993,14 @@ final class AppController: NSObject, NSApplicationDelegate {
             model.notify("Problem in tessera.conf", first.description, symbol: "exclamationmark.triangle.fill")
         }
         model.set(\.problems, c.problems)
+        if !commands.isEmpty { showCommands() }
         guard running else { return }
         windows.configure(c, theme: model.look.theme)
         idle.apply(c)
         settingsWindow.map(dress)
+        if usedTools { devTools.restyle() }
+        thisMac?.restyle()
+        lyricsEditor?.restyle()
         applyDesktop()
         applySystem()
         newDock.refreshColors()
@@ -906,6 +1023,7 @@ final class AppController: NSObject, NSApplicationDelegate {
         }
         model.checkParts = { [weak self] in self?.checkParts() }
         model.perform = { [weak self] in self?.perform($0) }
+        model.openTool = { [weak self] in self?.openTool($0) }
         model.setOption = { [weak self] key, value in self?.setOptions([(key, value)]) }
         model.setOptions = { [weak self] in self?.setOptions($0) }
         model.resetWidgets = { [weak self] in self?.widgets.reset() }
@@ -939,10 +1057,30 @@ final class AppController: NSObject, NSApplicationDelegate {
         model.useLook = { [weak self] in self?.useLook($0) }
         model.reveal = { [weak self] in self?.goTo($0) }
         model.typeInDashboard = { [weak self] in self?.dashboard.takeKeys { self?.focusSearchField(in: $0) } }
+        model.openThisMac = { [weak self] in self?.openThisMac() }
+        model.editLyrics = { [weak self] in self?.editLyrics() }
         launcher.close = { [weak self] in self?.closeOverlays() }
+        model.notes.report = { [weak self] in self?.model.notify($0, $1, symbol: "exclamationmark.triangle.fill") }
+        after(3) { [weak self] in self?.model.notes.check() }
+        model.notes.newDay = { [weak self] in self?.remindOfToday() }
+        after(9) { [weak self] in self?.remindOfToday() }
+        launcher.addTodo = { [weak self] in self?.addTodo($0) }
+        launcher.findNotes = { [weak self] in self?.model.notes.book.search($0) ?? [] }
+        launcher.openNote = { [weak self] id in
+            guard let self else { return }
+            self.model.notes.open(id)
+            if !self.dashboard.isOpen || self.model.dashboardTab != "notes" { self.toggleNotes(typing: false) }
+            after(0.25) { [weak self] in self?.model.notes.write() }
+        }
         commands = [
             ("Tessera Settings", "gearshape", { [weak self] in self?.openSettings() }),
             ("Dashboard", "square.grid.2x2", { [weak self] in self?.perform(.dashboard) }),
+            ("About this Mac", "laptopcomputer", { [weak self] in self?.model.openThisMac() }),
+            ("Your own lyrics", "music.mic", { [weak self] in self?.model.editLyrics() }),
+            ("Notes and to-dos", "checklist", { [weak self] in self?.perform(.notes) }),
+            ("Dev Tools", "hammer", { [weak self] in self?.openTool("menu") }),
+            ("Task Manager", "chart.bar.xaxis", { [weak self] in self?.openTool("tasks") }),
+            ("Lyrics window", "music.mic", { [weak self] in self?.openTool("lyrics") }),
             ("Wallpapers", "photo.on.rectangle.angled", { [weak self] in self?.toggleWallpapers() }),
             ("Next wallpaper", "photo", { [weak self] in self?.nextWallpaper() }),
             ("Random wallpaper", "shuffle", { [weak self] in self?.randomWallpaper() }),
@@ -955,6 +1093,7 @@ final class AppController: NSObject, NSApplicationDelegate {
             ("Show the introduction", "hand.wave", { [weak self] in self?.perform(.setup) }),
             ("Show or hide Tessera desktop", "macwindow", { [weak self] in self?.perform(.toggleDesktop) }),
             ("Terminal", "terminal", { [weak self] in self?.openTerminal() }),
+            ("Browser", "globe", { [weak self] in self?.openBrowser() }),
             ("Show the desktop", "menubar.dock.rectangle", { [weak self] in self?.perform(.showDesktop) }),
             ("Dock settings", "dock.rectangle", { [weak self] in self?.openSettings(tab: "dock") }),
             ("Show all workspaces", "square.grid.3x2", { [weak self] in self?.toggleOverview() }),
@@ -967,7 +1106,13 @@ final class AppController: NSObject, NSApplicationDelegate {
             ("Shut down", "power", { Power.shutDown() }),
             ("Quit Tessera", "xmark.circle", { NSApp.terminate(nil) }),
         ]
-        launcher.setCommands(commands)
+        showCommands()
+    }
+
+    /// Unfinished tools stay out of the launcher until somebody turns them on.
+    private func showCommands() {
+        let tools = store.config.bool("dev:enabled")
+        launcher.setCommands(commands.filter { tools || !["Dev Tools", "Task Manager", "Lyrics window"].contains($0.name) })
     }
 
     private var commands: [(name: String, symbol: String, run: @MainActor () -> Void)] = []
@@ -978,7 +1123,7 @@ final class AppController: NSObject, NSApplicationDelegate {
     }
 
     private func perform(_ action: Action) {
-        guard running else { return }
+        guard running else { if action == .settings { showWaiting() }; return }
         if windows.perform(action) { return }
         switch action {
         case .exec(let command): Shell.run(command)
@@ -995,13 +1140,17 @@ final class AppController: NSObject, NSApplicationDelegate {
         case .overview: toggleOverview()
         case .quickSettings: toggleQuickSettings()
         case .dashboard: toggleDashboard()
+        case .notes: toggleNotes()
+        case .todo(let text): addTodo(text)
         case .session: toggleSession()
         case .settings: openSettings()
+        case .devTools: openTool("menu")
+        case .taskManager: openTool("tasks")
         case .toggleBar: barHidden.toggle(); screensChanged()
         case .reload: store.load()
         case .lock: lock(automatic: false)
         case .toggleInfinite: toggleInfinite()
-        case .setup: closeOverlays(); settingsWindow?.close(); setup.open(at: .hello)
+        case .setup: closeOverlays(); settingsWindow?.close(); setup.open(at: .hello, above: true)
         default: break
         }
     }
@@ -1075,21 +1224,25 @@ final class AppController: NSObject, NSApplicationDelegate {
     private func setUpOverlays() {
         host(LauncherView(launcher: launcher, model: model), in: launcherPanel)
         host(OverviewView(model: model), in: overviewPanel)
-        host(ToastsView(model: model), in: toastPanel)
+        host(ToastsView(model: model, tray: tray, state: tray.state), in: toastPanel)
+        tray.animates = { [weak self] in self?.model.animates ?? false }
+        // A window that goes away under the pointer never says that the pointer left.
+        tray.onHidden = { [weak self] in self?.toastPanel.orderOut(nil); self?.model.holdsToasts = false }
         host(MapView(model: model) { [weak self] in self?.flyOnMap(to: $0) }, in: mapPanel)
         model.onToasts = { [weak self] in self?.showToasts() }
         let media = newDock.media
         dashboard = Drawer(edge: .top, size: DashboardView.size, keys: false, types: true, model: model) { DashboardView(model: model, media: media, weather: model.weather, lyrics: model.lyrics) }
         dashboard.onOpen = { [weak self] in
             guard let self else { return }
-            self.newDock.startMedia()
+            self.newDock.startMedia(for: "dashboard")
             self.model.lyrics.resume()
             self.model.weather.refresh(self.model.config)
             self.model.fetchPicture.refresh()
         }
         dashboard.onClose = { [weak self] in
-            self?.newDock.stopMedia()
+            self?.newDock.stopMedia(for: "dashboard")
             self?.model.lyrics.stop()
+            self?.model.notes.save()
             self?.dashboardWatch?.invalidate()
             self?.dashboardWatch = nil
         }
@@ -1116,11 +1269,8 @@ final class AppController: NSObject, NSApplicationDelegate {
 
     /// The panel only exists on screen while there's something in it, so it never blocks clicks.
     private func showToasts() {
-        if !model.toasts.isEmpty { toastPanel.orderFrontRegardless(); return }
-        after(0.4) { [weak self] in
-            guard let self, self.model.toasts.isEmpty else { return }
-            self.toastPanel.orderOut(nil)
-        }
+        if !model.toasts.isEmpty { toastPanel.orderFrontRegardless() }
+        tray.show(model.toasts)
     }
 
     /// A Mac set to hide its menu bar lets our bar have the very top of the screen.
@@ -1268,7 +1418,8 @@ final class AppController: NSObject, NSApplicationDelegate {
 
         guard let main = all.first else { return }
         let area = layout(of: main).usable
-        toastPanel.setFrame(CGRect(x: area.maxX - 340, y: area.maxY - 420, width: 330, height: 410), display: true)
+        let corner = ToastsView.size
+        toastPanel.setFrame(CGRect(x: area.maxX - corner.width, y: area.maxY - corner.height, width: corner.width, height: corner.height), display: true)
         // Catches anything announced before there was a place to show it.
         showToasts()
         let alive = Backdrop.isAlive(store.config) && store.config.text("visualizer:style") == "fetch" && !covered.contains(main.displayID)
@@ -1287,10 +1438,11 @@ final class AppController: NSObject, NSApplicationDelegate {
         // Over the endless desktop there are only windows, unless you want the rest there too.
         let plain = bare || (store.config.bool("desktop:infinite") && desktopOn && !store.config.bool("infinite:extras"))
         let c = plain ? store.config.with("icons:enabled", "false").with("widgets:enabled", "false") : store.config
-        widgets.layout(c, in: area, level: NSWindow.Level(rawValue: Backdrop.level + 1))
+        widgets.layout(c, in: area, level: deskLevel)
         func local(_ r: CGRect) -> CGRect { CGRect(x: r.minX - main.frame.minX, y: main.frame.maxY - r.maxY, width: r.width, height: r.height) }
         backdrop.icons.apply(c, theme: model.look.theme, size: main.frame.size, area: local(area),
                              blocked: widgets.frames.map { local($0).insetBy(dx: -6, dy: -6) }, scale: main.backingScaleFactor)
+        shield.toFront()
     }
 
     /// The middle of the frame's top edge.
@@ -1304,7 +1456,7 @@ final class AppController: NSObject, NSApplicationDelegate {
         let now = windows.isPaused ? [] : mine.union(windows.covering.keys)
         if now != covered { coverChanged(now) }
         for (id, bar) in bars { set(bar, visible: showsBar && !covered.contains(id)) }
-        shield.place(entersOnClick && !windows.isPaused && !windows.isAway ? NSScreen.screens.filter { !covered.contains($0.displayID) } : [], model: model)
+        shield.place(entersOnClick && !windows.isPaused && !windows.isAway ? NSScreen.screens.filter { !covered.contains($0.displayID) } : [], model: model, habits: boardHabits, fliesBack: !entersOnClick && !windows.isPaused && !windows.isAway)
     }
 
     private var gameIsOn = false
@@ -1403,6 +1555,29 @@ final class AppController: NSObject, NSApplicationDelegate {
 
     private func toggleDashboard() { if dashboard.isOpen { dashboard.close() } else { openDashboard(on: activeScreen.displayID) } }
 
+    private func toggleNotes(typing: Bool = true) {
+        if dashboard.isOpen, model.dashboardTab == "notes" { dashboard.close(); return }
+        model.dashboardTab = "notes"
+        openDashboard(on: activeScreen.displayID)
+        // Once it's out, so the cursor doesn't pull at it on the way.
+        guard typing else { return }
+        after(0.2) { [weak self] in if self?.dashboard.isOpen == true, self?.model.dashboardTab == "notes" { self?.model.typeInDashboard() } }
+    }
+
+    /// Once a day, what has to be done by today.
+    private func remindOfToday() {
+        let today = Day(), key = "notesRemindedOn", due = model.notes.book.due(today: today)
+        guard running, store.config.bool("notes:remind"), !due.isEmpty, UserDefaults.standard.string(forKey: key) != today.description else { return }
+        UserDefaults.standard.set(today.description, forKey: key)
+        model.notify("For today", due.prefix(3).joined(separator: "\n") + (due.count > 3 ? "\n+\(due.count - 3)" : ""), symbol: "calendar.badge.exclamationmark")
+    }
+
+    private func addTodo(_ text: String) {
+        guard model.notes.book.add(text) > 0 else { return }
+        let new = model.notes.book.todos[0]
+        model.notify("Added to your to-dos", new.text + (new.day.map { "\n" + DayBox.words($0, Day()) } ?? ""), symbol: "checkmark.circle")
+    }
+
     private func toggleSession() {
         if session.isOpen { session.close(); return }
         closeOverlays()
@@ -1442,6 +1617,7 @@ final class AppController: NSObject, NSApplicationDelegate {
     }
 
     private func toggleOverview() {
+        if shield.isOpen { closeOverlays(); shield.seeEverything(); return }
         if overviewPanel.isVisible { closeOverlays(); return }
         closeOverlays()
         if store.config.bool("desktop:infinite") { refreshMap(); model.set(\.showsMap, false); mapPanel.orderOut(nil); model.zoomedOut = true }
@@ -1462,6 +1638,36 @@ final class AppController: NSObject, NSApplicationDelegate {
         w.level = .floating
         w.center()
         w.makeKeyAndOrderFront(nil)
+    }
+
+    private var thisMac: ThisMac?, lyricsEditor: LyricsEditor?
+    /// Settings and the lyrics window float, so these don't open under them.
+    private func openThisMac() {
+        closeOverlays()
+        newDock.hideFlyouts()
+        settingsWindow?.close()
+        let t = thisMac ?? ThisMac(model)
+        thisMac = t
+        t.open()
+    }
+    private func editLyrics() {
+        closeOverlays()
+        newDock.hideFlyouts()
+        settingsWindow?.close()
+        let e = lyricsEditor ?? LyricsEditor(model, newDock.media) { [weak self] on in if on { self?.newDock.startMedia(for: "editor") } else { self?.newDock.stopMedia(for: "editor") } }
+        lyricsEditor = e
+        e.open()
+    }
+
+    /// While they're off, the way to them is the switch that turns them on.
+    private func openTool(_ id: String) {
+        guard store.config.bool("dev:enabled") else { openSettings(tab: "developer"); return }
+        closeOverlays()
+        newDock.hideFlyouts()
+        // It floats, so it would cover the tool.
+        settingsWindow?.close()
+        usedTools = true
+        devTools.open(id)
     }
 
     private func openSettings(tab: String? = nil) {
@@ -1562,7 +1768,7 @@ final class AppController: NSObject, NSApplicationDelegate {
         let on = !store.config.bool("desktop:infinite")
         setOptions([("desktop:infinite", on ? "true" : "false")])
         if on {
-            model.notify("Infinite desktop", entersOnClick ? "Click an app to go into it, or drag it somewhere else. Scroll to move around. ⌥I leaves." : "Scroll on the desktop to move around, or hold ⌥ and scroll anywhere. ⌥O brings you back to the start.", symbol: "infinity")
+            model.notify("Infinite desktop", entersOnClick ? "Turn the mouse wheel or pinch to make apps bigger or smaller. Click one to go into it, drag it somewhere else, or drag an empty place to move around. ⌥I leaves." : "Drag an empty place or scroll on the desktop to move around, or hold ⌥ and scroll anywhere. ⌥O brings you back to the start.", symbol: "infinity")
             showMap()
         }
     }

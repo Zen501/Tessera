@@ -13,3 +13,4 @@ jobs:
       - run: swift test
       - run: swift build --product Tessera
       - run: swift build --product TesseraTerminal
+      - run: swift build --product TesseraBrowser

@@ -162,10 +162,11 @@ final class AppProxy: @unchecked Sendable {
         if observer == nil { startObserving() }
         var raw: CFTypeRef?
         let error = AXUIElementCopyAttributeValue(element, "AXWindows" as CFString, &raw)
-        if error == .cannotComplete { return nil }
+        // Without the permission nothing is known, which isn't the same as no windows.
+        if error == .cannotComplete || error == .apiDisabled { return nil }
         var out = Snapshot()
         for e in (raw as? [AXUIElement]) ?? [] {
-            guard let id = Private.windowID(e), let frame = onScreen[id], frame.width > 60, frame.height > 40 else { continue }
+            guard let id = Private.windowID(e), let frame = onScreen[id], frame.width > 60 && frame.height > 40 || AppController.ownIDs.contains(bundleID) else { continue }
             let subrole = AX.string(e, "AXSubrole") ?? ""
             guard ["AXStandardWindow", "AXDialog", "AXFloatingWindow", "AXSystemDialog"].contains(subrole) else { continue }
             if AX.bool(e, "AXMinimized") { continue }
@@ -174,7 +175,7 @@ final class AppProxy: @unchecked Sendable {
                 continue
             }
             let tiles = tileable[id] ?? (subrole == "AXStandardWindow" && AX.canSet(e, "AXSize")
-                && (AX.element(e, "AXZoomButton") != nil || bundleID == AppController.terminalID))
+                && (AX.element(e, "AXZoomButton") != nil || AppController.ownIDs.contains(bundleID)))
             tileable[id] = tiles
             if let observer, watched.insert(id).inserted {
                 AXObserverAddNotification(observer, e, "AXUIElementDestroyed" as CFString, nil)

@@ -122,6 +122,7 @@ final class LockState: ObservableObject {
     @Published var disk = 0.0
     /// Shows the fingerprint when Touch ID is listening.
     @Published var touch: LAContext?
+    let dino = DinoPlay()
     var submit: () -> Void = {}
     var useMac: () -> Void = {}
 }
@@ -164,6 +165,7 @@ final class LockScreen {
         state.checking = false
         state.offersMac = false
         state.disk = About.disk
+        state.dino.hasSound = model.config.bool("lock:game_sound")
         guardian.start()
         previousApp = NSWorkspace.shared.frontmostApplication
         if state.picture == nil {
@@ -180,7 +182,7 @@ final class LockScreen {
         listen()
         model.weather.refresh(model.config)
         model.fetchPicture.refresh()
-        monitor = NSEvent.addLocalMonitorForEvents(matching: [.mouseMoved, .keyDown, .leftMouseDown]) { [weak self] e in
+        monitor = NSEvent.addLocalMonitorForEvents(matching: [.mouseMoved, .keyDown, .keyUp, .leftMouseDown]) { [weak self] e in
             MainActor.assumeIsolated { self?.touched(e) == true } ? nil : e
         }
         watch = every(0.25) { [weak self] in self?.check() }
@@ -262,10 +264,12 @@ final class LockScreen {
 
     /// Right after an automatic lock, moving is enough to get back. Returns true to swallow the event.
     private func touched(_ e: NSEvent) -> Bool {
+        if e.type == .keyUp { return state.dino.key(e) }
         if rules.opensFreely(now: now) {
             let p = NSEvent.mouseLocation
             // A trembling desk doesn't count.
             if e.type != .mouseMoved || hypot(p.x - startPointer.x, p.y - startPointer.y) > 12 { unlock(); return true }
+        } else if e.type == .keyDown, state.dino.key(e) { return true
         } else if e.type == .keyDown, e.keyCode == 53 { state.password = ""; return true }
         if state.touch == nil, e.type != .mouseMoved { listen() }
         return false
@@ -333,6 +337,7 @@ final class LockScreen {
         state.touch?.invalidate()
         state.touch = nil
         state.password = ""
+        state.dino.stop()
         watch?.invalidate()
         watch = nil
         if let monitor { NSEvent.removeMonitor(monitor) }

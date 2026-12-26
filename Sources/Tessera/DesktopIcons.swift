@@ -465,7 +465,7 @@ final class DesktopIcons {
         let away: @MainActor () -> Void = { [weak self] in self?.remove(bin ? ids : ids.subtracting(files)) }
         if ids.count == 1, let id = ids.first, let app = NSWorkspace.shared.runningApplications.first(where: { $0.bundleURL?.standardizedFileURL.path == id }) {
             m += [MenuEntry("Close windows", symbol: "macwindow.badge.minus") { [weak self] in self?.closeWindows(app.processIdentifier) },
-                  MenuEntry("Quit", symbol: "xmark") { AppExit.quit(app) }, MenuEntry("Force quit", symbol: "bolt.fill") { _ = app.forceTerminate() }, .separator]
+                  MenuEntry(AppExit.title(app), symbol: "xmark") { AppExit.quit(app) }, MenuEntry("Force quit", symbol: "bolt.fill") { _ = app.forceTerminate() }, .separator]
         }
         let last = MenuEntry(bin ? "Move to Trash" : "Remove from Desktop", symbol: bin ? "trash" : "minus.circle", run: away)
         if !quick.isEmpty { quick.append(MenuEntry(last.title, symbol: last.symbol, run: away)) }

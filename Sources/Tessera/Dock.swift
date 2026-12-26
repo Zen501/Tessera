@@ -72,8 +72,27 @@ final class DockModel: ObservableObject {
     }
 
     func togglePin(_ a: App) { savePins(a.pinned ? pinned.filter { $0 != a.id } : pinned + [a.id]) }
-    func quit(_ a: App) { AppExit.quit(a.pid.flatMap { NSRunningApplication(processIdentifier: $0) }) }
-    func forceQuit(_ a: App) { a.pid.flatMap { NSRunningApplication(processIdentifier: $0) }?.forceTerminate() }
+
+    /// The running app behind an icon, and only if it's still that app: numbers of closed programs are used again.
+    private func process(_ a: App) -> NSRunningApplication? {
+        guard let pid = a.pid, let p = NSRunningApplication(processIdentifier: pid), !p.isTerminated,
+              let path = p.bundleURL?.path, real(path) == real(a.path) else { return nil }
+        return p
+    }
+
+    /// Some of Apple's apps, like Safari, run from another place than the one they're shown in.
+    private var reals: [String: String] = [:]
+    private func real(_ path: String) -> String {
+        if let r = reals[path] { return r }
+        var r = URL(fileURLWithPath: path).standardizedFileURL.resolvingSymlinksInPath().path
+        for start in ["/System/Volumes/Preboot/Cryptexes/App", "/System/Cryptexes/App"] where r.hasPrefix(start + "/") { r = String(r.dropFirst(start.count)) }
+        if r.hasPrefix("/System/Applications/Safari") { r = String(r.dropFirst(7)) }
+        reals[path] = r
+        return r
+    }
+
+    /// The app in the row that is the one at `path`, and not just one with the same name or maker.
+    func known(_ path: String) -> App? { apps.first { $0.path == path } ?? apps.first { real($0.path) == real(path) } }
 
     /// Apps dropped on the row stay in it, in front of the one they were dropped on.
     func pin(_ urls: [URL], before target: String? = nil) -> Bool {
@@ -87,22 +106,24 @@ final class DockModel: ObservableObject {
 
     /// The right-click menu of an app, here and in the launcher.
     func menu(_ app: App, open: @escaping () -> Void) -> [MenuEntry] {
-        let url = URL(fileURLWithPath: app.path)
-        var menu = [
+        let url = URL(fileURLWithPath: app.path), running = process(app)
+        var menu: [MenuEntry] = [
+            .header(app.name),
             MenuEntry("Open", symbol: "arrow.up.forward.app") { open() },
             MenuEntry(app.pinned ? "Unpin" : "Keep in the bar", symbol: app.pinned ? "pin.slash" : "pin") { self.togglePin(app) },
             MenuEntry("Add to Desktop", symbol: "plus.app") { self.addToDesktop(url) },
             MenuEntry("Show in Finder", symbol: "folder") { NSWorkspace.shared.activateFileViewerSelecting([url]) },
         ]
-        if let pid = app.pid {
+        if let running {
+            let pid = running.processIdentifier
             menu += [.separator, MenuEntry("Close windows", symbol: "macwindow.badge.minus") { self.closeWindows(pid) },
-                     MenuEntry("Quit", symbol: "xmark") { self.quit(app) }, MenuEntry("Force quit", symbol: "bolt.fill") { self.forceQuit(app) }]
+                     MenuEntry(AppExit.title(running), symbol: "xmark") { AppExit.quit(running) }, MenuEntry("Force quit", symbol: "bolt.fill") { _ = running.forceTerminate() }]
         }
         return menu
     }
     /// For apps that aren't in the row.
     func app(at path: String) -> App {
-        apps.first { $0.path == path } ?? App(id: Bundle(path: path)?.bundleIdentifier ?? path, name: DesktopIcons.name(path), path: path, pid: nil, pinned: false)
+        known(path) ?? App(id: Bundle(path: path)?.bundleIdentifier ?? path, name: DesktopIcons.name(path), path: path, pid: nil, pinned: false)
     }
 }
 
@@ -207,6 +228,11 @@ struct DockDrawerView: View {
     private var tall: CGFloat { 6 + (dock.expanded ? listHeight + 56 : 0) + (showsRow() ? DockRow.height(model.config) : 0) }
     private var listHeight: CGFloat { searching ? min(CGFloat(max(launcher.results.count, 1)) * 48 + 16, 400) : 400 }
 
+    /// What's inside stays in the drop while it pours out. Once it's open, icons may grow and jump over the edge.
+    private func shape(loose: Bool) -> DrawerShape {
+        DrawerShape(edge: .bottom, radius: model.config.number("frame:rounding"), fillet: Drawer.fillet, depth: state.depth, spread: state.spread, loose: loose)
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             if dock.expanded {
@@ -220,9 +246,11 @@ struct DockDrawerView: View {
             if showsRow() { DockRow(dock: dock, model: model, showApps: toggleApps).padding(.horizontal, 10) }
         }
         .padding(.top, 6)
+        .opacity(state.shown ? 1 : 0.2)
         .offset(y: (1 - state.depth) * tall)
         .padding(.horizontal, Drawer.fillet)
-        .drawerSurface(look, DrawerShape(edge: .bottom, radius: model.config.number("frame:rounding"), fillet: Drawer.fillet, depth: state.depth, spread: state.spread))
+        .clipShape(shape(loose: true))
+        .drawerSurface(look, shape(loose: false))
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
         .foregroundStyle(look.text)
         .clipped()
@@ -343,7 +371,7 @@ final class DockHost {
     private var watch: Timer?
     private var menusOpen = 0
     private var barPlace: (screen: CGRect, visible: Bool)?
-    private var appsChanged: AnyCancellable?
+    private var appsChanged: AnyCancellable?, openChanged: AnyCancellable?
     private(set) var isOpen = false
     var onFocusField: (OverlayPanel) -> Void = { _ in }
     /// The infinite desktop has a setting of its own for the bar.
@@ -367,6 +395,10 @@ final class DockHost {
         // A floating bar grows with its apps.
         appsChanged = dock.$apps.map(\.count).removeDuplicates().receive(on: DispatchQueue.main).sink { [weak self] _ in
             MainActor.assumeIsolated { if let self, self.floats, let p = self.barPlace { self.placeBar(p.screen, visible: p.visible) } }
+        }
+        // An app that quits leaves "Open now" at once.
+        openChanged = dock.$apps.map { $0.filter { $0.pid != nil }.map(\.path) }.removeDuplicates().receive(on: DispatchQueue.main).sink { [weak self] _ in
+            MainActor.assumeIsolated { if self?.isOpen == true { self?.launcher.openAppsChanged() } }
         }
         NotificationCenter.default.addObserver(forName: NSWindow.didResignKeyNotification, object: drawer, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { if self?.menusOpen == 0, !PopMenu.shared.isOpen { self?.close() } }

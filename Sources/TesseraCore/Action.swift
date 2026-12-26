@@ -49,6 +49,9 @@ public enum Action: Equatable, Sendable {
     case randomWallpaper
     case wallpapers
     case dashboard
+    /// The dashboard on its notes, ready to type.
+    case notes
+    case todo(String)
     case session
     case overview
     case quickSettings
@@ -64,11 +67,14 @@ public enum Action: Equatable, Sendable {
     case pan(CGFloat, CGFloat)
     case home
     case setup
+    /// The tools behind Settings > Developer.
+    case devTools
+    case taskManager
 
     /// Shortcuts that still work inside a game. The rest go to the game: closing it by crouching would be no fun.
     public var worksInGames: Bool {
         switch self {
-        case .fullscreen, .workspace, .overview, .settings, .reload, .lock: return true
+        case .fullscreen, .workspace, .overview, .settings, .reload, .lock, .taskManager: return true
         default: return false
         }
     }
@@ -123,6 +129,8 @@ public enum Action: Equatable, Sendable {
         case "randomwallpaper": return .randomWallpaper
         case "wallpapers": return .wallpapers
         case "dashboard": return .dashboard
+        case "notes": return .notes
+        case "todo": if arg.isEmpty { throw bad }; return .todo(arg)
         case "session": return .session
         case "overview": return .overview
         case "quicksettings": return .quickSettings
@@ -140,6 +148,8 @@ public enum Action: Equatable, Sendable {
             guard n.count == 2, n.allSatisfy({ $0.isFinite && abs($0) < 100_000 }) else { throw bad }
             return .pan(CGFloat(n[0]), CGFloat(n[1]))
         case "setup": return .setup
+        case "devtools": return .devTools
+        case "taskmanager": return .taskManager
         default: throw ParseError.unknown(name)
         }
     }

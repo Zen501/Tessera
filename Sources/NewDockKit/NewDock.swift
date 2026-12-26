@@ -44,7 +44,7 @@ public final class MediaCenter: ObservableObject {
     public fileprivate(set) var previous: () -> Void = {}, playPause: () -> Void = {}, next: () -> Void = {}
     public fileprivate(set) var select: (Int) -> Void = { _ in }
     /// How far into the song it is and how long it lasts, in seconds. nil when the player doesn't say.
-    public fileprivate(set) var position: () -> (at: Double, of: Double)? = { nil }
+    public fileprivate(set) var position: (@escaping @MainActor ((at: Double, of: Double)?) -> Void) -> Void = { $0(nil) }
     fileprivate var sub: AnyCancellable?
 }
 
@@ -149,7 +149,7 @@ public final class NewDock {
         m.next = { state.media(.next) }
         // The quick settings switch by a number of steps.
         m.select = { state.select($0 - state.selected) }
-        m.position = { NowPlaying.position(of: state.nowPlaying) }
+        m.position = { NowPlaying.position(of: state.nowPlaying, $0) }
         // The news comes just before the change, so the values are read one turn later.
         m.sub = state.objectWillChange.receive(on: DispatchQueue.main).sink { [weak m] _ in
             MainActor.assumeIsolated {
@@ -176,8 +176,10 @@ public final class NewDock {
     }
 
     public func mediaView() -> AnyView { AnyView(MediaView(state: quickState, settings: settings)) }
-    public func startMedia() { quickState.readBrowsers = settings.readBrowserMedia; if quickSettings?.isOpen != true { quickState.start() } }
-    public func stopMedia() { if quickSettings?.isOpen != true { quickState.stop() } }
+    /// Everybody who watches the music says so, and it's only left alone when the last one is done.
+    public func startMedia(for who: String) { mediaUsers.insert(who); quickState.readBrowsers = settings.readBrowserMedia; if quickSettings?.isOpen != true { quickState.start() } }
+    public func stopMedia(for who: String) { mediaUsers.remove(who); if mediaUsers.isEmpty, quickSettings?.isOpen != true { quickState.stop() } }
+    private var mediaUsers: Set<String> = [] { didSet { quickState.isWatched = !mediaUsers.isEmpty } }
 
     /// First run only: bring over pins, scripts, style and everything else from the NewDock app.
     private static func importStandaloneSettings() {

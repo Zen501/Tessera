@@ -28,25 +28,26 @@ struct SettingsView: View {
 
     private static let pages: [[Page]] = [
         [Page(id: "wallpaper", name: "Wallpaper & style", detail: "Pictures, transitions, colors", symbol: "paintpalette.fill",
-              finds: ["Wallpaper", "Wallpaper folder", "Moving wallpaper", "Slideshow", "Transition", "Theme", "Liquid Glass", "Corner radius", "Window border", "Border colors", "Your own colors", "Effects", "Sound bars", "Matrix rain", "Animations", "Blur", "Darken"])],
+              finds: ["Wallpaper", "Wallpaper folder", "Moving wallpaper", "Slideshow", "Transition", "Theme", "Liquid Glass", "Corner radius", "Window border", "Border colors", "Your own colors", "Effects", "Sound bars", "Matrix rain", "Animations", "Blur", "Darken", "See-through", "This settings window"])],
         [Page(id: "network", name: "Network", detail: "Wi-Fi", symbol: "wifi", finds: ["Wi-Fi", "Internet", "IP address"]),
          Page(id: "bluetooth", name: "Connected devices", detail: "Bluetooth, pairing", symbol: "dot.radiowaves.left.and.right", finds: ["Bluetooth", "Headphones", "Keyboard", "Mouse"]),
          Page(id: "audio", name: "Audio", detail: "Volume, speakers, microphone", symbol: "speaker.wave.2.fill", finds: ["Sound", "Volume", "Output", "Microphone", "Mute"])],
         [Page(id: "update", name: "Updates", detail: "New versions from GitHub", symbol: "clock.arrow.circlepath", finds: ["Check for updates", "What's new", "GitHub"]),
          Page(id: "privacy", name: "Privacy & state", detail: "Permissions, how Tessera is doing", symbol: "hand.raised.fill",
               finds: ["Accessibility", "Location", "Bluetooth permission", "Menu bar settings", "Health"])],
-        [Page(id: "panels", name: "Panels", detail: "Bar, frame, docks, launcher", symbol: "menubar.dock.rectangle", finds: ["Bar", "Window previews", "Sound and brightness at the edge", "Screen frame", "Dashboard", "Tessera's dock", "The Mac's Dock", "Launcher"]),
+        [Page(id: "panels", name: "Panels", detail: "Bar, frame, docks, launcher", symbol: "menubar.dock.rectangle", finds: ["Bar", "Icon in the bar", "Logo", "Window previews", "Sound and brightness at the edge", "Screen frame", "Dashboard", "Tessera's dock", "The Mac's Dock", "Launcher"]),
          Page(id: "windows", name: "Windows", detail: "Tiling, gaps, focus", symbol: "rectangle.split.2x2.fill", finds: ["Layout", "Gaps", "Focus follows the mouse", "Full screen", "Game mode", "Green button"]),
          Page(id: "desktop", name: "Desktop", detail: "Icons, widgets, whole looks", symbol: "macwindow", finds: ["Infinite desktop", "Right-click menu", "Desktop icons", "Like Windows, a Mac or Linux", "Widgets", "Menu bar"]),
          Page(id: "dock", name: "NewDock", detail: "Taskbar and Start menu", symbol: "dock.rectangle", finds: ["Taskbar", "Start menu", "Pins", "Scripts", "Now Playing"])],
         [Page(id: "lock", name: "Lock screen & power", detail: "Timers, brightness, battery", symbol: "lock.fill",
               finds: ["Lock when nobody is there", "Lock after", "Dim the screen", "Turn the screen off", "Brightness on battery", "Low battery", "Touch ID"]),
          Page(id: "keys", name: "Shortcuts", detail: "Every key and what it does", symbol: "keyboard.fill", finds: ["Keys", "Shortcuts"]),
-         Page(id: "services", name: "Services", detail: "Login, lyrics, pictures, config file", symbol: "wrench.fill", finds: ["Open at login", "Lyrics", "Config file", "Picture for tesserafetch", "Picture in the power menu", "Introduction"]),
-         Page(id: "language", name: "Language & region", detail: "Language, weather, clock", symbol: "globe", finds: ["Language", "Weather", "City", "Fahrenheit", "24-hour clock"])],
+         Page(id: "services", name: "Services", detail: "Login, lyrics, pictures, config file", symbol: "wrench.fill", finds: ["Notes", "Open at login", "Lyrics", "Your own lyrics", "Config file", "Picture for tesserafetch", "Picture in the power menu", "Introduction"]),
+         Page(id: "language", name: "Language & region", detail: "Language, weather, clock", symbol: "globe", finds: ["Language", "Weather", "City", "Fahrenheit", "24-hour clock"]),
+         Page(id: "developer", name: "Developer", detail: "New tools that aren't finished", symbol: "hammer.fill", finds: ["Dev Tools", "Task Manager", "cpufetch", "Lyrics window", "Karaoke", "Flex", "Memory", "GPU"])],
     ]
     /// Always in sight below the list, and the page Settings opens on.
-    private static let about = Page(id: "home", name: "About", detail: "System information, credits", symbol: "info", finds: ["State", "Version", "macOS", "Kernel", "Chip", "Hostname", "Quit Tessera"])
+    private static let about = Page(id: "home", name: "About", detail: "System information, credits", symbol: "info", finds: ["About this Mac", "State", "Version", "macOS", "Kernel", "Chip", "Hostname", "Quit Tessera"])
     private static var all: [Page] { pages.flatMap { $0 } + [about] }
 
     var body: some View {
@@ -65,7 +66,7 @@ struct SettingsView: View {
         }
         .frame(minWidth: 860, maxWidth: .infinity, minHeight: 540, maxHeight: .infinity)
         .foregroundStyle(look.text)
-        .background(look.base)
+        .background(SeeThroughBack(look: look, amount: model.config.number("settings:see_through"), blurs: model.config.bool("settings:blur")))
         .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(look.text.opacity(0.14), lineWidth: 1).allowsHitTesting(false))
         .tint(look.accent)
@@ -100,7 +101,7 @@ struct SettingsView: View {
                 }
             }
             .padding(.horizontal, 16).frame(height: 44)
-            .background(Capsule().fill(look.base))
+            .background(Capsule().fill(look.base.opacity(1 - Double(model.config.number("settings:see_through")) / 150)))
             .overlay(Capsule().strokeBorder(look.text.opacity(0.14), lineWidth: 1).allowsHitTesting(false))
             ScrollView(showsIndicators: false) {
                 if search.value.trimmingCharacters(in: .whitespaces).isEmpty {
@@ -170,6 +171,7 @@ struct SettingsView: View {
         case "services": scroll { services }
         case "language": scroll { language }
         case "update": scroll { update }
+        case "developer": scroll { developer }
         default: scroll(width: 560) { home }
         }
     }
@@ -251,6 +253,10 @@ struct SettingsView: View {
             picker("Style", "animations:style")
             slider("Length", "animations:duration", 20, limit: 600) { "\(Int($0)) ms" }
         }
+        group("This settings window") {
+            slider("See-through", "settings:see_through", 5) { "\(Int($0))%" }
+            toggle("Frosted glass behind it", "settings:blur", "Off, you see everything behind it sharp")
+        }
     }
 
     private func card(_ item: WallpaperItem) -> some View {
@@ -310,6 +316,8 @@ struct SettingsView: View {
                 slider("Moving the mouse cancels for", "lock:grace", 1, limit: 30, detail: "Only right after it locked by itself") { $0 == 0 ? "Never" : "\(Int($0)) s" }
                 picker("Background", "lock:background")
                 toggle("Tessera's messages", "lock:notifications")
+                toggle("Dinosaur game", "lock:game", "Space jumps, ↓ ducks. Typing your password ends it")
+                if model.config.bool("lock:game") { toggle("Sounds in the game", "lock:game_sound") }
             }
         }
         group("On battery", "macOS can also dim the screen a little on battery. If it gets too dark, turn one of the two off.") {
@@ -384,6 +392,17 @@ struct SettingsView: View {
             picker("Apps in a workspace", "bar:icons")
             toggle("Small picture of a window when you point at it", "bar:previews")
         }
+        group("Icon in the bar", "Any picture (PNG, JPG, HEIC, SVG, GIF…). Tessera keeps a copy. You can also right-click the icon in the bar.") {
+            row("Logo") {
+                HStack(spacing: 10) {
+                    BarIcon(model: model, picture: model.barPicture, usual: AnyView(SignIcon(size: 30)), size: 32).frame(width: 44, height: 44)
+                        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(look.text.opacity(0.1)))
+                    PillButton(look: look, title: "Choose logo…", filled: true) { BarIcon.choose(model) }
+                    PillButton(look: look, title: "Use default") { model.barPicture.remove() }
+                }
+            }
+            toggle("Round logo", "bar:logo_round")
+        }
         group("Screen frame") {
             slider("Thickness", "frame:thickness", 1)
             slider("Corners", "frame:rounding", 1)
@@ -395,10 +414,12 @@ struct SettingsView: View {
 
     @ViewBuilder
     private var desktop: some View {
-        group("Infinite desktop", "Windows, icons and widgets lie on a desktop without edges. Scroll on the desktop, or hold ⌥ and scroll or drag anywhere, to move over it. ⌥O goes back to the start.") {
+        group("Infinite desktop", "Windows, icons and widgets lie on a desktop without edges. Drag an empty place, drag anywhere with the right button, or use two fingers to move over it. The mouse wheel or a pinch makes apps bigger or smaller, and a double click shows all of them.") {
             toggle("Infinite desktop", "desktop:infinite", "Instead of tiles")
             toggle("Only the wallpaper around it", "infinite:fill", "No frame and no bars")
             picker("Clicking an app", "infinite:click")
+            picker("The mouse wheel", "infinite:wheel")
+            toggle("The terminal and browser stay real windows", "infinite:live_terminal", "All other apps are pictures there")
             toggle("Icons and widgets too", "infinite:extras")
             picker("Bar with your apps", "infinite:bar")
             toggle("Keeps moving after you let go", "infinite:glide")
@@ -425,7 +446,7 @@ struct SettingsView: View {
             toggle("Clock", "widgets:clock")
             toggle("System", "widgets:system")
             toggle("Calendar", "widgets:calendar")
-            toggle("Note", "widgets:note")
+            toggle("Notes and to-dos", "widgets:note")
             picker("Starting corner", "widgets:position")
             row("Lost one?") { PillButton(look: look, title: "Back to the corner") { model.resetWidgets() } }
         }
@@ -483,8 +504,10 @@ struct SettingsView: View {
         }
         group("Music", "The title and the artist of the song are sent to lrclib.net to find the words.") {
             toggle("Lyrics in the dashboard", "media:lyrics")
+            row("Your own lyrics", "For the song that's playing: write the words and tap along to set the times") { PillButton(look: look, title: "Add or change…") { model.editLyrics() } }
             toggle("What's playing on the lock screen", "lock:media")
         }
+        group("Notes") { toggle("Remind me of what's due", "notes:remind", "Once a day, when it's there") }
         group("Config file", configPath) {
             row(model.problems.isEmpty ? "No problems" : L("Problems: %@", "\(model.problems.count)")) { PillButton(look: look, title: "Open") { openConfig() } }
             ForEach(Array(model.problems.enumerated()), id: \.offset) { _, p in SettingsRow(look: look, name: p.description, symbol: "exclamationmark.triangle.fill") { EmptyView() } }
@@ -505,6 +528,20 @@ struct SettingsView: View {
                     PillButton(look: look, title: "Remove") { model.sessionPicture.remove() }
                 }
             }
+        }
+    }
+
+    @ViewBuilder
+    private var developer: some View {
+        group("Developer", "These tools are new and still change. They can make mistakes, so they're off until you turn them on here.") { toggle("Dev Tools", "dev:enabled", "Nothing of them runs until you open one") }
+        if model.config.bool("dev:enabled") {
+            group("Tools") {
+                row("All tools") { PillButton(look: look, title: "Open Dev Tools", filled: true) { model.openTool("menu") } }
+                ForEach(DevTools.all, id: \.id) { t in SettingsRow(look: look, name: t.name, detail: t.detail) { PillButton(look: look, title: "Open") { model.openTool(t.id) } } }
+            }
+            TaskOptions(shell: model, look: look)
+            LyricsOptions(shell: model, look: look)
+            FlexOptions(shell: model, look: look)
         }
     }
 
@@ -535,6 +572,7 @@ struct SettingsView: View {
             fact("Terminal", terminal.value.isEmpty ? L("Not installed") : terminal.value)
             fact("NewDock", L(model.config.bool("taskbar:enabled") ? "On" : "Off"))
         }
+        ThisMacOptions(model: model, picture: model.macPicture, look: look)
         group("State") {
             fact("Tessera", L(state))
             fact("Parts working", "\(model.parts.filter { $0.health == .good }.count) / \(model.parts.filter { $0.health != .off }.count)")
@@ -663,7 +701,7 @@ struct SettingsView: View {
 
     private static let labels = ["auto": "From the wallpaper", "topleft": "Top left", "topright": "Top right", "bottomleft": "Bottom left", "bottomright": "Bottom right",
                                  "hover": "When I touch the bottom edge", "drawer": "Tessera's dock and launcher", "newdock": "NewDock's Start menu", "center": "A window in the middle",
-                                 "grow": "Grow from the pointer", "outer": "Shrink to the pointer", "mac": "Mac", "tessera": "Tessera", "infinite": "On the infinite desktop", "never": "Never", "always": "Always", "bars": "Sound bars", "water": "Water", "matrix": "Matrix rain", "fetch": "tesserafetch", "symbols": "Symbols", "color": "App icons", "numbers": "Numbers", "enter": "Goes into it", "stay": "Uses it right there"]
+                                 "grow": "Grow from the pointer", "outer": "Shrink to the pointer", "mac": "Mac", "tessera": "Tessera", "infinite": "On the infinite desktop", "never": "Never", "always": "Always", "bars": "Sound bars", "water": "Water", "matrix": "Matrix rain", "fetch": "tesserafetch", "symbols": "Symbols", "color": "App icons", "numbers": "Numbers", "zoom": "Makes apps bigger or smaller", "move": "Moves around", "enter": "Goes into it", "stay": "Uses it right there"]
     private static func label(_ choice: String) -> String { labels[choice] ?? choice.capitalized }
 
     @ViewBuilder

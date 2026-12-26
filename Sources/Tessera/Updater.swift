@@ -122,10 +122,11 @@ final class Updater: ObservableObject {
         // An app signed by a developer is only replaced by one from the same developer.
         if let team = team(of: app), team != Self.team(of: new) { return "The new version is signed by somebody else, so nothing was changed" }
         do { _ = try fm.replaceItemAt(app, withItemAt: new, backupItemName: nil, options: .usingNewMetadataOnly) } catch { return error.localizedDescription }
-        let place = app.deletingLastPathComponent().appendingPathComponent("Tessera Terminal.app")
-        if isApp(terminal), info(terminal)?["CFBundleIdentifier"] as? String == "dev.tessera.terminal", status("/usr/bin/codesign", ["--verify", "--deep", "--strict", terminal.path]) == 0 {
-            // Programs may still be running in it. An open one keeps going with the old copy until it quits.
-            if fm.fileExists(atPath: place.path) { _ = try? fm.replaceItemAt(place, withItemAt: terminal, backupItemName: nil, options: .usingNewMetadataOnly) } else { try? fm.moveItem(at: terminal, to: place) }
+        for (part, id) in [(terminal, "dev.tessera.terminal"), (out.appendingPathComponent("Tessera Browser.app"), "dev.tessera.browser")] {
+            let place = app.deletingLastPathComponent().appendingPathComponent(part.lastPathComponent)
+            guard isApp(part), info(part)?["CFBundleIdentifier"] as? String == id, status("/usr/bin/codesign", ["--verify", "--deep", "--strict", part.path]) == 0 else { continue }
+            // Something may still be running in it. An open one keeps going with the old copy until it quits.
+            if fm.fileExists(atPath: place.path) { _ = try? fm.replaceItemAt(place, withItemAt: part, backupItemName: nil, options: .usingNewMetadataOnly) } else { try? fm.moveItem(at: part, to: place) }
         }
         return nil
     }
@@ -161,7 +162,7 @@ final class Updater: ObservableObject {
     private static func openAgain(_ app: URL, forget: Bool) {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/bin/sh")
-        p.arguments = ["-c", "while /bin/kill -0 \"$1\" 2>/dev/null; do /bin/sleep 0.2; done; [ -n \"$3\" ] && /usr/bin/tccutil reset Accessibility \"$3\" >/dev/null 2>&1; exec /usr/bin/open \"$2\"", "sh", "\(getpid())", app.path, forget ? Bundle.main.bundleIdentifier ?? "" : ""]
+        p.arguments = ["-c", "while /bin/kill -0 \"$1\" 2>/dev/null; do /bin/sleep 0.2; done; [ -n \"$3\" ] && /usr/bin/tccutil reset Accessibility \"$3\" >/dev/null 2>&1; [ -n \"$3\" ] && /usr/bin/tccutil reset ScreenCapture \"$3\" >/dev/null 2>&1; exec /usr/bin/open \"$2\"", "sh", "\(getpid())", app.path, forget ? Bundle.main.bundleIdentifier ?? "" : ""]
         try? p.run()
     }
 }
