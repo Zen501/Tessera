@@ -1,6 +1,7 @@
 import AppKit
 import CoreGraphics
 import Foundation
+import QuartzCore
 import TesseraCore
 
 /// On the infinite desktop everything else is a picture, but the terminal and the browser belong to Tessera, so they can come along for
@@ -12,7 +13,10 @@ public final class LiveMode {
         var isScaled = false, movedAt = 0.0
         /// Where we put it, to tell our own moves from yours.
         var ours = CGRect.zero
+        /// How it's drawn now.
+        var at = CGPoint.zero, zoom: CGFloat = 1
     }
+    private var fresh: [Int: Refresher] = [:]
     private var states: [Int: State] = [:]
     private var link: LiveLink?, watch: Timer?
     private let find: (Int) -> LiveWindow?
@@ -49,7 +53,9 @@ public final class LiveMode {
         }
         guard var s = states[id] else { return }
         s.pid = pid
-        defer { states[id] = s }
+        s.at = p
+        s.zoom = zoom
+        defer { states[id] = s; keepFresh(id, w, visible) }
         // You have it in your hand; what comes in now was sent before that.
         if NSEvent.pressedMouseButtons != 0, ProcessInfo.processInfo.systemUptime - s.movedAt < 0.3 { return }
         let isReal = abs(zoom - 1) < 0.001
@@ -76,6 +82,17 @@ public final class LiveMode {
         if w.alphaValue != a { w.alphaValue = a }
     }
 
+    /// What's behind a see-through window is drawn by macOS, and it may keep an old picture of it instead of looking again. Behind
+    /// the infinite desktop's windows is a wallpaper that moves, so that would be seen. A change nobody can see makes it look again.
+    private func keepFresh(_ id: Int, _ w: LiveWindow, _ visible: Bool) {
+        guard visible, w.seesThrough else { fresh.removeValue(forKey: id)?.stop(); return }
+        guard fresh[id] == nil, let v = w.contentView else { return }
+        fresh[id] = Refresher(v) { [weak self, weak w] turn in
+            guard let self, let w, let s = self.states[id], s.isScaled else { return }
+            Scale.touch(w, at: s.at, zoom: s.zoom, turn)
+        }
+    }
+
     private func moved(_ id: Int) {
         guard var s = states[id], !s.isScaled, let w = find(id), w.alphaValue > 0 else { return }
         let f = w.frame, o = s.ours
@@ -87,6 +104,7 @@ public final class LiveMode {
     }
 
     private func free(_ id: Int, _ home: CGRect?) {
+        fresh.removeValue(forKey: id)?.stop()
         guard let s = states.removeValue(forKey: id) else { return }
         if states.isEmpty { watch?.invalidate(); watch = nil }
         guard let w = find(id) else { return }
@@ -107,6 +125,8 @@ public final class LiveMode {
 /// A window that on the infinite desktop may also be partly outside the screen.
 public final class LiveWindow: NSWindow {
     var isLive = false
+    /// Whether anything behind it can be seen.
+    public var seesThrough = true
     public internal(set) var onMoved: () -> Void = {}
     public override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect { isLive ? frameRect : super.constrainFrameRect(frameRect, to: screen) }
 }
@@ -144,5 +164,46 @@ private enum Scale {
         return works == true
     }
 
+    /// The same place again, a ten thousandth of a point aside.
+    static func touch(_ w: NSWindow, at p: CGPoint, zoom: CGFloat, _ turn: Bool) {
+        _ = apply(w, CGAffineTransform(a: 1 / zoom, b: 0, c: 0, d: 1 / zoom, tx: -p.x / zoom + (turn ? 0.0001 : 0), ty: -p.y / zoom))
+    }
+
     static func reset(_ w: NSWindow, at p: CGPoint) { _ = apply(w, CGAffineTransform(a: 1, b: 0, c: 0, d: 1, tx: -p.x, ty: -p.y)) }
+}
+
+/// Changes a whole window a little on every frame, far too little to be seen.
+@MainActor
+public final class Refresher: NSObject {
+    private let layer = CALayer(), then: (Bool) -> Void
+    private var link: CADisplayLink?, turn = false
+
+    public init(_ v: NSView, _ then: @escaping (Bool) -> Void) {
+        self.then = then
+        super.init()
+        v.wantsLayer = true
+        layer.frame = v.bounds
+        layer.autoresizingMask = [.layerWidthSizable, .layerHeightSizable]
+        layer.zPosition = -1
+        layer.actions = ["backgroundColor": NSNull(), "bounds": NSNull(), "position": NSNull()]
+        v.layer?.insertSublayer(layer, at: 0)
+        let l = v.displayLink(target: self, selector: #selector(tick(_:)))
+        // As often as videos change. More would only cost battery.
+        l.preferredFrameRateRange = CAFrameRateRange(minimum: 30, maximum: 60, preferred: 60)
+        l.add(to: .main, forMode: .common)
+        link = l
+    }
+    public func stop() {
+        link?.invalidate()
+        link = nil
+        layer.removeFromSuperlayer()
+    }
+    @objc private func tick(_ l: CADisplayLink) {
+        turn.toggle()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        layer.backgroundColor = CGColor(red: 0, green: 0, blue: 0, alpha: turn ? 0.004 : 0.008)
+        CATransaction.commit()
+        then(turn)
+    }
 }

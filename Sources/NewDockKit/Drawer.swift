@@ -4,12 +4,12 @@ import SwiftUI
 /// Motion shared by everything that belongs to the screen frame. These are springs: interrupted halfway they carry on
 /// with the speed they had, like water does, instead of starting over.
 public enum FrameMotion {
-    public static let open = Animation.spring(response: 0.5, dampingFraction: 0.76)
+    public static let open = Animation.spring(response: 0.55, dampingFraction: 0.74)
     /// The width of a drawer follows its depth a moment later and swings a little more.
-    public static let spread = Animation.spring(response: 0.6, dampingFraction: 0.66)
-    public static let close = Animation.spring(response: 0.34, dampingFraction: 1)
-    public static let move = Animation.spring(response: 0.42, dampingFraction: 0.84)
-    public static let closeTime = 0.36
+    public static let spread = Animation.spring(response: 0.68, dampingFraction: 0.62)
+    public static let close = Animation.spring(response: 0.38, dampingFraction: 0.96)
+    public static let move = Animation.spring(response: 0.46, dampingFraction: 0.82)
+    public static let closeTime = 0.42
 }
 
 public enum DrawerEdge: Sendable { case bottom, top, left, right }
@@ -44,7 +44,7 @@ public struct DrawerShape: Shape {
         let full = flat ? r.height : r.width, whole = flat ? r.width : r.height
         let length = full * min(max(0.4 + 0.6 * spread, 0.1), 1), depth = max(whole * self.depth, 0.5), start = (full - length) / 2
         let f = max(min(fillet, length / 4, depth / 2), 0.1), c = max(min(radius, (length - 2 * f) / 2, depth - f), 0.1), k: CGFloat = 0.5523
-        let bulge = min(max(self.depth - spread, -0.05), 0.3) * min(whole, 160) * 0.35
+        let bulge = min(max(self.depth - spread, -0.08), 0.35) * min(whole, 180) * 0.4
         // u runs along the edge, v away from it.
         func p(_ along: CGFloat, _ v: CGFloat) -> CGPoint {
             let u = along + start

@@ -182,6 +182,8 @@ final class LockScreen {
         listen()
         model.weather.refresh(model.config)
         model.fetchPicture.refresh()
+        model.lockPicture.refresh()
+        model.facePicture.refresh()
         monitor = NSEvent.addLocalMonitorForEvents(matching: [.mouseMoved, .keyDown, .keyUp, .leftMouseDown]) { [weak self] e in
             MainActor.assumeIsolated { self?.touched(e) == true } ? nil : e
         }
@@ -210,7 +212,7 @@ final class LockScreen {
             var paper = wallpaper(screen)
             paper.blur = 40
             back.show(model.config.text("lock:background") == "wallpaper" ? paper : nil, theme: model.look.theme)
-            let host = NSHostingView(rootView: LockView(model: model, state: state, center: model.weather, main: i == 0, media: i == 0 && model.config.bool("lock:media") ? media() : nil))
+            let host = NSHostingView(rootView: LockView(model: model, state: state, center: model.weather, lockPicture: model.lockPicture, facePicture: model.facePicture, main: i == 0, media: i == 0 && model.config.bool("lock:media") ? media() : nil))
             host.sizingOptions = []
             host.frame = back.bounds
             host.autoresizingMask = [.width, .height]

@@ -26,6 +26,7 @@ final class DevTools {
         ("tasks", "Task Manager", "Like the one in Windows: what's running, what it uses, and a way to end it", "chart.bar.xaxis"),
         ("cpu", "cpufetch", "What's inside your Mac's chip, like on Linux", "cpu"),
         ("lyrics", "Lyrics window", "The words of the song, big, in time with the music, in eight styles", "music.mic"),
+        ("music", "Music", "Your own mp3 and mp4 files, with the name and cover you give them", "music.note.list"),
     ]
 
     func open(_ id: String) {
@@ -34,6 +35,7 @@ final class DevTools {
         case "tasks": menu?.close(); openTasks()
         case "cpu": menu?.close(); openChip()
         case "lyrics": menu?.close(); openLyrics()
+        case "music": menu?.close(); openMusic()
         default: openMenu()
         }
     }
@@ -64,7 +66,13 @@ final class DevTools {
     /// The music that NewDock knows about, and a way to say that somebody's watching it.
     var media: () -> MediaCenter? = { nil }
     var watchMedia: (Bool) -> Void = { _ in }
-    private var lyrics: LyricsWindow?
+    private var lyrics: LyricsWindow?, music: MusicWindow?
+
+    private func openMusic() {
+        let w = music ?? MusicWindow(model)
+        music = w
+        w.open()
+    }
 
     private func openLyrics() {
         guard let m = media() else { return }
@@ -121,6 +129,7 @@ final class DevTools {
         guard model.config.bool("dev:enabled") else { closeAll(); return }
         for w in [menu, tasksWindow, chip] { w?.appearance = NSAppearance(named: model.look.theme.isLight ? .aqua : .darkAqua) }
         lyrics?.restyle()
+        music?.restyle()
         tasksWindow?.level = model.level(onTop: model.config.bool("dev:task_top"))
         chip?.level = model.level(onTop: false)
         tasks?.flexChanged()
@@ -129,7 +138,7 @@ final class DevTools {
         speed = now
     }
 
-    func closeAll() { lyrics?.close(); for w in [menu, tasksWindow, chip] where w?.isVisible == true { w?.close() } }
+    func closeAll() { lyrics?.close(); music?.close(); if model.music.track != nil { model.music.stop() }; for w in [menu, tasksWindow, chip] where w?.isVisible == true { w?.close() } }
 }
 
 /// Which tool to open.
@@ -137,7 +146,7 @@ private struct DevMenuView: View {
     @ObservedObject var model: ShellModel
     let open: (String) -> Void
     let close: () -> Void
-    static let size = CGSize(width: 480, height: 422)
+    static let size = CGSize(width: 480, height: 512)
     private var look: Look { model.look }
 
     var body: some View {

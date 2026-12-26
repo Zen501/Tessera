@@ -45,7 +45,11 @@ final class LauncherModel: ObservableObject {
 
     func setCommands(_ c: [(name: String, symbol: String, run: @MainActor () -> Void)]) { commands = c }
 
+    /// How many apps are next to each other, for the arrow keys.
+    var columns = LauncherView.columns
+
     func prepare() {
+        columns = LauncherView.columns
         query = ""
         refresh()
         DispatchQueue.global(qos: .userInitiated).async {
@@ -145,7 +149,7 @@ final class LauncherModel: ObservableObject {
     /// Returns true if the key was used.
     func key(_ event: NSEvent) -> Bool {
         let grid = query.trimmingCharacters(in: .whitespaces).isEmpty
-        let step = grid ? LauncherView.columns : 1
+        let step = grid ? columns : 1
         switch event.keyCode {
         case 53: close()
         case 36, 76: if results.indices.contains(selected) { run(results[selected]) }

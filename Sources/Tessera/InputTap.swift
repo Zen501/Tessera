@@ -172,7 +172,11 @@ final class InputTap: @unchecked Sendable {
             onHung()
             return
         }
-        if asks { DispatchQueue.main.async { [weak self] in self?.lock.withLock { self?.isAsked = false } } }
+        if asks {
+            // Through the run loop, not the main queue: that one waits while a window for choosing a file is open, and nothing hangs then.
+            CFRunLoopPerformBlock(CFRunLoopGetMain(), CFRunLoopMode.commonModes.rawValue) { [weak self] in self?.lock.withLock { self?.isAsked = false } }
+            CFRunLoopWakeUp(CFRunLoopGetMain())
+        }
         switch watch.step(now: now, isTrusted: AXIsProcessTrusted(), isRefused: isRefused(), silence: silence, isListening: CGEvent.tapIsEnabled(tap: port)) {
         case .nothing:
             // This one never holds anything up, so it can simply go on.

@@ -1,5 +1,35 @@
 # What's new
 
+## 0.9.21
+
+- Tessera's dock has seven looks: classic, glass, pill, water, tiles, line, and only icons. It can be see-through and frosted, and either grow out of the screen's edge or float above it. Settings > Panels, or right-click an empty place in the dock.
+- The photo on the lock screen can be your own, in Settings > Lock screen & power.
+- Lock screen: each letter of the password lands as a dot that flows into a heart, a star, a flower and so on. Choose the shapes and their order in Settings > Lock screen & power, or show plain dots, or nothing at all. The shapes follow their order, never the letters.
+- Clear bar: choose which rings and tools it shows. Right-click one to change it for another, move it or hide it. Battery, volume, wallpapers, lock, terminal, browser, side menu, infinite desktop and the power menu can be there too. The song, battery and weather can be hidden.
+- The home page in Settings ends with who made Tessera, with links to GitHub and TikTok. The picture there comes from GitHub once a week, and not at all when looking for updates is off.
+
+## 0.9.20
+
+- Clear bar: the dashboard has a symbol of its own. The time and the day stand next to it where there's room for all of it, and are never cut in half.
+- Clear bar: the weather is always there. Without a city it shows a "?", and a click opens the place to choose one.
+
+## 0.9.19
+
+- New main style: **Lagoon**. A clear bar on top, an empty desktop, a side menu, and the dashboard rising from below. Right-click the desktop > Whole look, or Settings > Home > Main style. Choosing Tessera again brings back exactly what you had.
+- The clear bar has no background: rings for memory, CPU, GPU and disk, the song that's playing, the time, your apps as small icons, a few tools, battery and weather. What the Mac plays hangs along the top edge as small bars.
+- The ^ next to the apps opens a small launcher. It shows on the left, in the middle or on the right, and its see-through, blur, icon size and columns can be changed. `⌥Space` can open it too.
+- Side menu, on the left or right: a small terminal with tesserafetch or a command of yours, the music or video that's playing, and its lyrics when there are some. Its see-through and blur can be changed.
+- The dashboard can come from below in any style (Settings > Panels).
+- New in Dev Tools: Music, for your own mp3 and mp4 files, with names and covers of your own. It keeps copies, and can save a copy with the new name and cover inside. It doesn't download anything.
+- Settings open on a new home page with your photo, a greeting, quick switches and shortcuts to what matters, which glide to the right place. The window can have a color of its own.
+- Panels move more like water.
+
+## 0.9.18
+
+- Tessera Browser says what it's for: videos and music, not email or banks. You read it once at the start, and it warns before it opens a site for email or money, with a button that opens it in your main browser instead.
+- Infinite desktop: a see-through terminal or browser could show an old, still copy of a moving wallpaper on an external monitor. Tessera now makes macOS look again on every frame.
+- Fixed: choosing a picture or file for longer than 15 seconds could close Tessera.
+
 ## 0.9.17
 
 - New: "About this Mac", a window like the one in macOS, with a picture and a name of your own. Right-click it, drop a picture on it, or use Settings > About. It has no serial number and no date in it.

@@ -18,7 +18,7 @@ protocol PageOwner: AnyObject {
 /// One tab. Everything a site may want beyond showing itself goes through here, and is asked or refused.
 @MainActor
 final class Page: NSObject, ObservableObject, Identifiable {
-    struct Problem: Equatable { var symbol: String, title: String, text: String, canRetry = true }
+    struct Problem: Equatable { var symbol: String, title: String, text: String, canRetry = true, isCare = false }
 
     nonisolated let id = UUID()
     /// Where cookies go. A private window has one of its own, only in memory.
@@ -39,6 +39,8 @@ final class Page: NSObject, ObservableObject, Identifiable {
     @Published var problem: Problem?
     private var dialogs = 0, isSilenced = false, crashes = 0
     private var answers: [String: Bool] = [:]
+    /// Where you went on after the warning. Only this tab, only until it's closed.
+    private var allowed: Set<String> = []
 
     /// Our own script runs in a world of its own, where the page can't see or change it.
     private static let world = WKContentWorld.world(name: "Tessera")
@@ -99,8 +101,39 @@ final class Page: NSObject, ObservableObject, Identifiable {
         guard let web else { return }
         if web.url == nil, let url { web.load(URLRequest(url: url)) } else { web.reload() }
     }
+    /// Email and banks: a question first.
+    private func warn(_ care: Browsing.Care, _ u: URL) {
+        url = u
+        problem = care == .mail
+            ? Problem(symbol: "envelope.badge.shield.half.filled", title: "Not for your email", text: "This browser is for videos and music. Your email can reset all your other passwords, so open it in your main browser.", isCare: true)
+            : Problem(symbol: "building.columns", title: "Not for banks", text: "This browser is for videos and music. For anything with money, use your main browser or the bank's own app.", isCare: true)
+        owner?.pageChanged(self)
+    }
+    /// Back to what was there before the warning.
+    func leaveWarning() {
+        problem = nil
+        if web?.url == nil { close(); url = nil; title = "" }
+        refresh()
+        owner?.pageChanged(self)
+    }
+    func goAnyway() {
+        guard let u = url, let h = u.host?.lowercased() else { return }
+        allowed.insert(h)
+        go(u)
+        owner?.pageChanged(self)
+    }
+    func openElsewhere() {
+        guard let u = url else { return }
+        let all = NSWorkspace.shared
+        var app = all.urlForApplication(toOpen: u)
+        // It may be your main browser itself.
+        if app.flatMap({ Bundle(url: $0)?.bundleIdentifier }) == Bundle.main.bundleIdentifier { app = all.urlForApplication(withBundleIdentifier: "com.apple.Safari") }
+        guard let app else { return }
+        all.open([u], withApplicationAt: app, configuration: NSWorkspace.OpenConfiguration())
+        leaveWarning()
+    }
     func stop() { web?.stopLoading() }
-    func back() { problem = nil; web?.goBack() }
+    func back() { if problem?.isCare == true { leaveWarning() } else { problem = nil; web?.goBack() } }
     func forward() { problem = nil; web?.goForward() }
     func zoom(_ by: CGFloat?) { if let web { web.pageZoom = by.map { min(max(web.pageZoom * $0, 0.4), 4) } ?? 1 } }
     func find(_ text: String, backwards: Bool = false, _ done: @escaping @MainActor (Bool) -> Void) {
@@ -193,6 +226,7 @@ extension Page: WKNavigationDelegate {
             _ = owner?.openTab(u, like: nil, inBackground: !navigationAction.modifierFlags.contains(.shift))
             return .cancel
         }
+        if isMain, let care = Browsing.care(u), !allowed.contains(u.host?.lowercased() ?? "") { warn(care, u); return .cancel }
         return .allow
     }
 

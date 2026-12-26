@@ -67,7 +67,11 @@ The first start says hello and walks you through five short stages: language, lo
 - **Colors**: the "From the wallpaper" theme reads them from your picture or video.
 - **Window border**: follows the focused window on every screen refresh and glides to the next one. Pick a gradient, one color, rainbow or your own two colors.
 - **Icons**: apps, files and folders on the desktop in the style of Windows, the Mac or Linux. Drag them in from Finder or a launcher, or right-click the desktop. They're links, so nothing is moved. Drag over several to select them, and drop files on an app to open them with it.
-- **Whole look**: right-click the desktop to set icons, dock and bar together, like Windows, a Mac or Linux.
+- **Two main styles**: Tessera, with a frame around the screen, and Lagoon, with a clear bar on top, a side menu, and the dashboard from below. Right-click the desktop > Whole look. Going back restores what you had. It can also look like Windows or a Mac.
+- **Side menu**: tesserafetch or a command of yours, the music or video that plays, and its lyrics when there are some. Left or right, as see-through as you like.
+- **Small launcher**: the `^` in the clear bar. Left, middle or right.
+- **Dock looks**: classic, glass, pill, water, tiles, line, or only icons. See-through and frosted as you like, connected to the edge or floating.
+- **Password shapes**: on the lock screen each letter becomes a heart, a star, a flower and so on. You choose which, or hide them.
 - **Protected bars**: loose windows can't be dragged over the bar or dock.
 - **Notes**: press `⌥⇧N`, type a to-do and press Return. Click it when it's done. `! pay rent on friday` makes it important and gives it a day, and the box with the day gets redder as it comes closer. Notes sit next to the to-dos: `- ` makes a point, `[] ` a box to tick. In the launcher, `+ call Ahmed` writes a to-do down, and any words find the notes they're in. Everything stays in one file on your Mac, `~/Library/Application Support/Tessera/notes.json`.
 - **Your own icon in the bar**: right-click it and pick any picture, or use Settings > Panels.
@@ -219,7 +223,7 @@ exec-once = open -a Music
 
 ## Browser
 
-Tessera Browser is a small browser on WebKit, the engine that Safari uses and that macOS updates keep safe. Open it from the launcher or from `~/Applications`.
+Tessera Browser is a small browser for videos and music, on WebKit, the engine that Safari uses and that macOS updates keep safe. Open it from the launcher or from `~/Applications`.
 
 - **See-through**: the half circle in the bar sets how much of what's behind it shows, with or without frosted glass, for the bar alone or for the pages too.
 - **Asks first**: before a download, before a site uses the camera or microphone, and before a link opens another app. Programs get an extra warning. Nothing is opened by itself, and macOS checks downloaded files as usual.
@@ -227,7 +231,7 @@ Tessera Browser is a small browser on WebKit, the engine that Safari uses and th
 - **Blocks** a list of well-known ad and tracking companies. Ads inside YouTube's videos stay.
 - **Separate**: it's an app of its own without any of Tessera's permissions.
 
-No browser is free of mistakes, and this one is young. For your bank and your most important accounts, a browser with a whole team behind it is the better choice.
+**Please don't use it for email, banks or anything important.** No browser is free of mistakes, and this one is young. For those, a browser with a whole team behind it is the better choice. Tessera Browser says so at the start, and warns before it opens such a site.
 
 ## Dev Tools
 
@@ -239,6 +243,8 @@ Settings > Developer turns on tools that are new and still change. They're off b
 - **Lyrics window**: the words of the song, big and in time with the music, in eight styles. Drag it anywhere, pull the corner to change its size, right-click it for the rest. Words ahead of the song? The hand holds them for 3 seconds. Words behind? The arrow shows the next line now. That's kept per song. Most songs only say when a line starts, so the time of each word in it is worked out. The words come from [LRCLIB](https://lrclib.net), as in the dashboard, and only once you allow it.
 
 What macOS doesn't tell a normal app stays out: for programs that belong to the system there's only processor time and memory, and they can't be ended from here. Temperatures and fans aren't shown.
+
+**Music** plays mp3 and mp4 files that you add, with names and covers of your own. It keeps copies in `~/Library/Application Support/Tessera/music` and never downloads anything.
 
 ## Languages
 

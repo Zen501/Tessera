@@ -4,6 +4,17 @@ import XCTest
 final class BrowsingTests: XCTestCase {
     private func go(_ s: String) -> String? { Browsing.destination(s)?.absoluteString }
 
+    func testWarnsBeforeEmailAndBanks() throws {
+        func care(_ s: String) throws -> Browsing.Care? { Browsing.care(try XCTUnwrap(URL(string: s))) }
+        for s in ["https://mail.google.com/mail/u/0", "https://www.gmail.com", "https://accounts.google.com/v3/signin/identifier?x=1", "https://accounts.google.com/ServiceLogin?service=mail", "https://outlook.live.com/", "https://www.icloud.com/mail"] { XCTAssertEqual(try care(s), .mail, s) }
+        for s in ["https://www.paypal.com/", "https://alrajhibank.com.sa/en", "https://www.riyadbank.com", "https://online.bankofamerica.com/", "https://banking.example.de", "https://name.bank/x", "https://www.alinma.com"] { XCTAssertEqual(try care(s), .bank, s) }
+        for s in ["https://www.youtube.com/watch?v=1", "https://music.youtube.com", "https://accounts.google.com/ServiceLogin?passive=true&service=youtube", "https://open.spotify.com", "https://soundcloud.com", "https://www.google.com/search?q=gmail+bank", "https://notgmail.com", "https://embankments.org", "about:blank"] { XCTAssertNil(try care(s), s) }
+        // Everybody reads it once, also those who had the browser before.
+        XCTAssertFalse(try JSONDecoder().decode(BrowserState.self, from: Data("{\"engine\":\"brave\"}".utf8)).knowsLimits)
+        var b = BrowserState(); b.knowsLimits = true
+        XCTAssertTrue(try JSONDecoder().decode(BrowserState.self, from: JSONEncoder().encode(b)).knowsLimits)
+    }
+
     func testAddresses() {
         XCTAssertEqual(go("example.com"), "https://example.com"); XCTAssertEqual(go(" example.com/a?b=c#d "), "https://example.com/a?b=c#d")
         XCTAssertEqual(go("http://example.com"), "http://example.com"); XCTAssertEqual(go("localhost:8080/x"), "http://localhost:8080/x")

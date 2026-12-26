@@ -140,6 +140,8 @@ struct DockRow: View {
     static func height(_ c: Config) -> CGFloat { c.number("dock:icon_size") + 20 }
     static let gap: CGFloat = 8
 
+    private func steps(_ key: String) -> [MenuEntry] { [0, 15, 30, 45, 60, 75, 90, 100].map { n in MenuEntry("\(n)%", on: Int(model.config.number(key)) == n) { model.setOption(key, "\(n)") } } }
+
     /// How big an icon is, from how far the pointer is from its place in the resting row.
     private func scale(_ index: Int, _ width: CGFloat) -> CGFloat {
         guard model.config.bool("dock:magnify"), let x = pointer.value else { return 1 }
@@ -178,6 +180,11 @@ struct DockRow: View {
             .dropDestination(for: URL.self) { urls, _ in dock.pin(urls) }
             .popMenu {[
                 MenuEntry("All apps", symbol: "square.grid.3x3") { showApps() },
+                MenuEntry("Look", symbol: "dock.rectangle", children: DockLook.styles.map { s in MenuEntry(s.name, on: model.config.text("dock:style") == s.id) { DockOptions.choose(model, s.id) } }),
+                MenuEntry("See-through", symbol: "circle.lefthalf.filled", children: steps("dock:see_through")),
+                MenuEntry("Blur", symbol: "drop", children: steps("dock:blur")),
+                MenuEntry("Connected to the edge", on: DockLook(model.config, usually: look.framed).attached) { model.setOption("dock:attached", DockLook(model.config, usually: look.framed).attached ? "no" : "yes") },
+                .separator,
                 MenuEntry("Icons grow under the pointer", on: model.config.bool("dock:magnify")) { model.setOption("dock:magnify", model.config.bool("dock:magnify") ? "false" : "true") },
                 MenuEntry("Open apps on the left", on: model.config.bool("dock:open_first")) { model.setOption("dock:open_first", model.config.bool("dock:open_first") ? "false" : "true") },
                 .separator,
@@ -195,10 +202,19 @@ struct DockRow: View {
         .frame(width: Self.width(dock.apps.count, model.config), height: Self.height(model.config))
     }
 
+    /// In the style with tiles every icon has a small piece of dock of its own.
+    @ViewBuilder private func tiled<V: View>(_ size: CGFloat, _ icon: (CGFloat) -> V) -> some View {
+        if model.config.text("dock:style") == "tiles" {
+            icon(size * 0.76).frame(width: size, height: size)
+                .background(SeeThroughBack(look: look, amount: model.config.number("dock:see_through"), blurs: true, frost: Double(model.config.number("dock:blur")) / 100, radius: base * 0.28, moving: DockLook.moves(model)).clipShape(RoundedRectangle(cornerRadius: base * 0.28, style: .continuous)))
+                .overlay(RoundedRectangle(cornerRadius: base * 0.28, style: .continuous).strokeBorder(look.text.opacity(0.14), lineWidth: 1).allowsHitTesting(false))
+        } else { icon(size) }
+    }
+
     private func slot<V: View>(_ index: Int, _ width: CGFloat, name: String, running: Bool, bounce: Bool, action: @escaping () -> Void, @ViewBuilder _ icon: (CGFloat) -> V) -> some View {
         let size = base * scale(index, width)
         return VStack(spacing: 4) {
-            icon(size).offset(y: bounce ? -14 : 0)
+            tiled(size, icon).offset(y: bounce ? -14 : 0)
                 .animation(bounce ? .easeInOut(duration: 0.22).repeatCount(4, autoreverses: true) : .easeInOut(duration: 0.15), value: bounce)
             Capsule().fill(running ? look.accent : .clear).frame(width: running ? 14 : 4, height: 3)
         }
@@ -247,10 +263,7 @@ struct DockDrawerView: View {
         }
         .padding(.top, 6)
         .opacity(state.shown ? 1 : 0.2)
-        .offset(y: (1 - state.depth) * tall)
-        .padding(.horizontal, Drawer.fillet)
-        .clipShape(shape(loose: true))
-        .drawerSurface(look, shape(loose: false))
+        .modifier(DockPour(model: model, state: state, dockLook: DockLook(model.config, usually: true), tall: tall, expanded: dock.expanded, loose: shape(loose: true), shape: shape(loose: false)))
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
         .foregroundStyle(look.text)
         .clipped()
@@ -412,14 +425,20 @@ final class DockHost {
 
     /// What the always-shown bar takes from the bottom of the screen.
     var reserved: CGFloat { always && !floats ? barHeight : 0 }
-    private var barHeight: CGFloat { DockRow.height(model.config) + (model.look.framed && !floats ? 4 : 18) }
+    private var barHeight: CGFloat { DockRow.height(model.config) + (dockLook.attached ? 4 : 18) + under }
+    private var dockLook: DockLook { DockLook(model.config, usually: model.look.framed && !floats) }
+    /// One piece with the frame around the screen. Then the frame is the dock's background.
+    var merges: Bool { model.look.framed && !floats && dockLook.attached && dockLook.isPlain }
+    /// Otherwise it stands on the frame's inner edge.
+    private var under: CGFloat { model.look.framed && !floats && !merges ? model.config.number("frame:thickness") : 0 }
 
     func placeBar(_ screen: CGRect, visible: Bool) {
         barPlace = (screen, visible)
         guard always, visible else { bar.orderOut(nil); return }
         // A floating bar is only as wide as its apps, so windows next to it stay reachable.
-        let w = floats ? min(DockRow.width(dock.apps.count, model.config) + 80, screen.width) : screen.width
-        bar.setFrame(CGRect(x: screen.midX - w / 2, y: screen.minY, width: w, height: barHeight + (floats ? 30 : 0)), display: true)
+        let w = floats ? min(DockRow.width(dock.apps.count, model.config) + 80 + Drawer.fillet * 2, screen.width) : screen.width
+        // Icons that grow under the pointer need some room above it.
+        bar.setFrame(CGRect(x: screen.midX - w / 2, y: screen.minY + under, width: w, height: barHeight - under + (merges ? 0 : 30)), display: true)
         if !bar.isVisible { bar.orderFrontRegardless() }
     }
 
@@ -503,11 +522,40 @@ private struct DockBarView: View {
     let showApps: () -> Void
 
     var body: some View {
+        let framed = model.look.framed && !model.fillsScreen, l = DockLook(model.config, usually: framed), merged = framed && l.attached && l.isPlain
         DockRow(dock: dock, model: model, showApps: showApps)
-            .padding(.horizontal, 6)
-            .panel(model.look, radius: 20, shown: !model.look.framed || model.fillsScreen)
-            .padding(.bottom, model.look.framed && !model.fillsScreen ? 2 : 10)
+            .padding(.horizontal, l.attached ? 6 + Drawer.fillet : 6)
+            .background { if !merged, !(l.isPlain && !l.attached) { DockBack(model: model, dockLook: l) } }
+            .panel(model.look, radius: 20, shown: l.isPlain && !l.attached)
+            .padding(.bottom, merged ? 2 : l.attached ? 0 : DockLook.gap)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
             .foregroundStyle(model.look.text)
+            .animation(model.animates ? FrameMotion.open : nil, value: l)
+    }
+}
+
+/// The dock and the launcher on their way out of the edge, or up from below when they float.
+private struct DockPour: ViewModifier {
+    @ObservedObject var model: ShellModel
+    @ObservedObject var state: DrawerState
+    let dockLook: DockLook
+    let tall: CGFloat
+    let expanded: Bool
+    let loose: DrawerShape, shape: DrawerShape
+
+    @ViewBuilder func body(content: Content) -> some View {
+        if dockLook.attached {
+            if dockLook.isPlain {
+                content.offset(y: (1 - state.depth) * tall).padding(.horizontal, Drawer.fillet).clipShape(loose).drawerSurface(model.look, shape)
+            } else {
+                content.offset(y: (1 - state.depth) * tall).padding(.horizontal, Drawer.fillet).clipShape(loose)
+                    .background(DockBack(model: model, dockLook: dockLook, expanded: expanded, depth: state.depth, spread: state.spread))
+            }
+        } else {
+            content.padding(.horizontal, 6)
+                .background(DockBack(model: model, dockLook: dockLook, expanded: expanded, depth: state.shown ? 1 : 0, spread: state.spread))
+                .padding(.bottom, DockLook.gap)
+                .offset(y: (1 - state.depth) * (tall + DockLook.gap + 12))
+        }
     }
 }

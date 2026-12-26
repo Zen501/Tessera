@@ -20,7 +20,7 @@ var products: [Product] = [.library(name: "TesseraCore", targets: ["TesseraCore"
 #if os(macOS)
 // The taskbar and Start menu. Its own module, so its names can't clash with the shell's.
 targets.append(.target(name: "NewDockKit"))
-targets.append(.executableTarget(name: "Tessera", dependencies: ["TesseraCore", "TerminalCore", "NewDockKit", "TesseraProbe"]))
+targets.append(.executableTarget(name: "Tessera", dependencies: ["TesseraCore", "TerminalCore", "NewDockKit", "TesseraProbe", "TesseraLive"]))
 // What lets a window of Tessera's own apps come along on the infinite desktop.
 targets.append(.target(name: "TesseraLive", dependencies: ["TesseraCore"]))
 // The terminal is an app of its own: programs it starts must not inherit Tessera's Accessibility permission.

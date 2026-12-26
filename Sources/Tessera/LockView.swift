@@ -102,7 +102,6 @@ private struct TouchID: NSViewRepresentable {
 /// A plain NSSecureTextField: macOS keeps other programs from reading what's typed into one.
 private struct PasswordField: NSViewRepresentable {
     @ObservedObject var state: LockState
-    let color: NSColor
 
     @MainActor final class Delegate: NSObject, NSTextFieldDelegate {
         let state: LockState
@@ -122,6 +121,8 @@ private struct PasswordField: NSViewRepresentable {
         f.drawsBackground = false
         f.focusRingType = .none
         f.alignment = .center
+        // While it's switched off, macOS would draw its dots in grey after all.
+        f.alphaValue = 0.01
         f.font = .systemFont(ofSize: 14, weight: .medium)
         f.delegate = context.coordinator
         f.setAccessibilityLabel("Password")
@@ -129,7 +130,12 @@ private struct PasswordField: NSViewRepresentable {
     }
 
     func updateNSView(_ f: NSSecureTextField, context: Context) {
-        f.textColor = color
+        // Its own dots, cursor and selection are out of sight. TypedRow draws what you see.
+        f.textColor = .clear
+        if let e = f.currentEditor() as? NSTextView {
+            e.insertionPointColor = .clear
+            e.selectedTextAttributes = [.backgroundColor: NSColor.clear, .foregroundColor: NSColor.clear]
+        }
         if f.stringValue != state.password { f.stringValue = state.password }
         f.isEnabled = !state.checking && state.wait == 0
         let wanted = state.focus
@@ -138,7 +144,10 @@ private struct PasswordField: NSViewRepresentable {
         DispatchQueue.main.async {
             MainActor.assumeIsolated {
                 guard let w = f.window, f.isEnabled else { return }
-                if w.makeFirstResponder(f) { coordinator.focused = wanted }
+                if w.makeFirstResponder(f) {
+                    coordinator.focused = wanted
+                    (f.currentEditor() as? NSTextView)?.insertionPointColor = .clear
+                }
             }
         }
     }
@@ -148,6 +157,8 @@ struct LockView: View {
     @ObservedObject var model: ShellModel
     @ObservedObject var state: LockState
     @ObservedObject var center: WeatherCenter
+    @ObservedObject var lockPicture: FetchPictureModel
+    @ObservedObject var facePicture: FetchPictureModel
     let main: Bool
     let media: AnyView?
     private var look: Look { model.look }
@@ -222,7 +233,8 @@ struct LockView: View {
             DinoStage(look: look, moves: model.animates, play: state.dino) { clock(k) }
             ZStack {
                 SoftHexagon().fill(look.surface.opacity(0.9))
-                if let p = state.picture { Image(nsImage: p).resizable().scaledToFill().frame(width: 236 * k, height: 158 * k).clipShape(SoftHexagon()) }
+                if let own = lockPicture.picture ?? facePicture.picture { PictureView(picture: own, plays: model.animates).frame(width: 236 * k, height: 158 * k).clipShape(SoftHexagon()) }
+                else if let p = state.picture { Image(nsImage: p).resizable().scaledToFill().frame(width: 236 * k, height: 158 * k).clipShape(SoftHexagon()) }
                 else { Image(systemName: "person").font(.system(size: 62 * k, weight: .medium)).foregroundStyle(look.accent) }
             }
             .frame(width: 236 * k, height: 158 * k)
@@ -248,7 +260,8 @@ struct LockView: View {
             .frame(width: 28)
             ZStack {
                 if state.password.isEmpty { Text(L("Enter your password")).font(.system(size: 14)).foregroundStyle(look.dim).allowsHitTesting(false) }
-                PasswordField(state: state, color: look.theme.text).frame(height: 20)
+                PasswordField(state: state).frame(height: 20)
+                TypedRow(look: look, count: state.password.count, style: model.config.text("lock:typed"), symbols: TypedShape.list(model.config.text("lock:symbols")), width: 196, animates: model.animates)
             }
             Button(action: state.submit) {
                 Group { if state.checking { ProgressView().controlSize(.small) } else { Image(systemName: "arrow.right").font(.system(size: 13, weight: .bold)) } }

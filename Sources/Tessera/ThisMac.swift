@@ -3,6 +3,7 @@ import CoreGraphics
 import NewDockKit
 import SwiftUI
 import TesseraCore
+import TesseraLive
 import TesseraProbe
 
 /// "About this Mac", with a picture and a name of your own. The serial number is never asked for.
@@ -64,21 +65,36 @@ struct SeeThroughBack: View {
     /// 0 for none of it, 100 for all.
     let amount: CGFloat
     let blurs: Bool
+    /// How frosted the glass is, 0...1.
+    var frost: Double = 1
     var radius: CGFloat = 18
+    /// What's behind it moves, such as a video.
+    var moving = false
 
     var body: some View {
         ZStack {
-            if amount > 0, blurs { FrostedBack(radius: radius) }
+            if amount > 0, blurs, frost > 0 { FrostedBack(radius: radius, frost: frost, moving: moving) }
             look.base.opacity(1 - Double(amount) / 100)
         }
         .animation(FrameMotion.move, value: amount)
     }
 }
 
-private struct FrostedBack: NSViewRepresentable {
-    let radius: CGFloat
-    func makeNSView(context: Context) -> NSVisualEffectView {
-        let v = NSVisualEffectView(frame: .zero)
+struct FrostedBack: NSViewRepresentable {
+    let radius: CGFloat, frost: Double, moving: Bool
+
+    /// macOS may keep an old picture of what's behind a window. Behind this one something moves, so it has to look again.
+    final class Glass: NSVisualEffectView {
+        private var fresh: Refresher?
+        var moving = false { didSet { if moving != oldValue { update() } } }
+        override func viewDidMoveToWindow() { super.viewDidMoveToWindow(); fresh?.stop(); fresh = nil; update() }
+        private func update() {
+            guard moving, window != nil else { fresh?.stop(); fresh = nil; return }
+            if fresh == nil { fresh = Refresher(self) { _ in } }
+        }
+    }
+    func makeNSView(context: Context) -> Glass {
+        let v = Glass(frame: .zero)
         v.material = .fullScreenUI
         v.blendingMode = .behindWindow
         v.state = .active
@@ -93,7 +109,10 @@ private struct FrostedBack: NSViewRepresentable {
         v.maskImage = mask
         return v
     }
-    func updateNSView(_ v: NSVisualEffectView, context: Context) {}
+    func updateNSView(_ v: Glass, context: Context) {
+        v.alphaValue = CGFloat(min(max(frost, 0), 1))
+        v.moving = moving
+    }
 }
 
 private struct ThisMacView: View {
@@ -132,7 +151,7 @@ private struct ThisMacView: View {
             }
             .padding(.top, 18).padding(.horizontal, 16)
             Spacer(minLength: 14)
-            HoverButton(look: look, radius: 13, help: "More info…", action: { model.settingsTab = "home"; model.perform(.settings) }) {
+            HoverButton(look: look, radius: 13, help: "More info…", action: { model.settingsTab = "about"; model.perform(.settings) }) {
                 Text(L("More info…")).font(.system(size: 13, weight: .medium)).padding(.horizontal, 18).frame(height: 30)
                     .background(RoundedRectangle(cornerRadius: 13, style: .continuous).fill(look.text.opacity(0.13)))
             }

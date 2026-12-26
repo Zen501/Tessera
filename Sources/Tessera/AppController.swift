@@ -32,6 +32,18 @@ final class AppController: NSObject, NSApplicationDelegate {
     private var barKinds: [UInt32: String] = [:]
     private let frame = ScreenFrame()
     private var strips: [UInt32: HoverStrip] = [:]
+    private lazy var smallLauncher: SmallLauncher = {
+        let l = SmallLauncher(model, launcher)
+        l.onChange = { [weak self] in self?.clearBar.launcherIsOpen = $0 }
+        l.onFocusField = { [weak self] in self?.focusSearchField(in: $0) }
+        return l
+    }()
+    private lazy var clearBar = ClearBarState(newDock.media)
+    private lazy var sideMenu: SideMenu = {
+        let m = SideMenu(model, newDock.media)
+        m.watch = { [weak self] on in if on { self?.newDock.startMedia(for: "side") } else { self?.newDock.stopMedia(for: "side") } }
+        return m
+    }()
     private lazy var dockHost = DockHost(model: model, launcher: launcher)
     private var dockStrips: [UInt32: HoverStrip] = [:]
     /// Displays given over entirely to a game, a video or a full-screen window.
@@ -213,6 +225,8 @@ final class AppController: NSObject, NSApplicationDelegate {
         }
         guard running else { RemoteControl.stopServer(); return }
         closeOverlays()
+        model.music.save()
+        SoundFeed.shared.stop()
         idle.stop()
         backdrop.sound.stop()
         windows.stop()
@@ -274,6 +288,9 @@ final class AppController: NSObject, NSApplicationDelegate {
         launcher.focus = { [weak self] path in
             guard let self, let pid = self.dockHost.dock.known(path)?.pid else { return false }
             return self.focusApp(pid)
+        }
+        SoundFeed.shared.onProblem = { [weak self] in
+            self?.model.notify("No sound in the bar", $0 + " You can allow it in System Settings, Privacy & Security, Screen & System Audio Recording.", symbol: "waveform")
         }
         backdrop.sound.onProblem = { [weak self] in
             self?.model.notify("No sound bars", $0 + " You can allow it in System Settings, Privacy & Security, Screen & System Audio Recording.", symbol: "waveform")
@@ -560,7 +577,7 @@ final class AppController: NSObject, NSApplicationDelegate {
         if peek?.edge != barSide { peek?.close(); peek = Drawer(edge: barSide, size: PeekView.size, keys: false, model: model) { PeekView(model: model, peek: peekModel) } }
         guard let peek else { return }
         peekModel.show(id, title: info.title.isEmpty ? info.app : info.title, app: info.app, pid: info.pid)
-        let hole = layout(of: screen).usable, along = peek.along(NSEvent.mouseLocation, in: hole)
+        let hole = layout(of: screen).hole, along = peek.along(NSEvent.mouseLocation, in: hole)
         if peek.isOpen { peek.slide(to: along) } else { peek.open(in: hole, along: along) }
         var away = 0
         peekWatch?.invalidate()
@@ -586,14 +603,14 @@ final class AppController: NSObject, NSApplicationDelegate {
     private func openLevels(on screen: NSScreen) -> Bool {
         let m = model.levels
         m.read(screen.displayID)
-        let edge: DrawerEdge = barSide == .right ? .left : .right, kind = "\(edge) \(m.count)"
+        let edge = levelsEdge, kind = "\(edge) \(m.count)"
         if levels == nil || levelsFor != kind {
             levels?.close()
             levelsFor = kind
             levels = Drawer(edge: edge, size: LevelsView.size(m.count), keys: false, model: model) { LevelsView(model: model, levels: m) }
         }
         guard let levels, !levels.isOpen else { return false }
-        levels.open(in: layout(of: screen).usable, along: 0.5)
+        levels.open(in: layout(of: screen).hole, along: 0.5)
         return true
     }
 
@@ -602,6 +619,13 @@ final class AppController: NSObject, NSApplicationDelegate {
         guard let screen = NSScreen.screens.first(where: { $0.displayID == id }), !session.isOpen, !quick.isOpen else { return }
         guard openLevels(on: screen) || levels?.isOpen == true else { return }
         watchLevels(id, until: nil)
+    }
+
+    /// From a button, so it waits a little longer for the pointer.
+    private func showLevels() {
+        let screen = activeScreen
+        if levels?.isOpen != true { _ = openLevels(on: screen) }
+        watchLevels(screen.displayID, until: Date().addingTimeInterval(3.5))
     }
 
     private func flashLevels() {
@@ -667,7 +691,27 @@ final class AppController: NSObject, NSApplicationDelegate {
 
     // MARK: Whole looks
 
+    private static let beforeLagoon = "beforeLagoon"
+    /// What Lagoon changes, so the way back leads to exactly what you had.
+    private static let lagoon = [("bar:enabled", "true"), ("bar:style", "clear"), ("bar:position", "top"), ("side:enabled", "true"), ("dashboard:edge", "bottom"),
+                                 ("icons:enabled", "false"), ("widgets:enabled", "false"), ("taskbar:enabled", "false"), ("dock:enabled", "true"), ("dock:show", "hover"),
+                                 ("launcher:style", "mini"), ("visualizer:show", "never"),
+                                 // The endless desktop has no bars.
+                                 ("desktop:infinite", "false")]
+
     private func useLook(_ name: String) {
+        closeOverlays()
+        let c = store.config, saved = UserDefaults.standard.dictionary(forKey: Self.beforeLagoon) as? [String: String]
+        if name == "lagoon" {
+            if saved == nil { UserDefaults.standard.set(Dictionary(uniqueKeysWithValues: Self.lagoon.map { ($0.0, c.text($0.0)) }), forKey: Self.beforeLagoon) }
+            setOptions(Self.lagoon)
+            return
+        }
+        // Out of Lagoon, everything is as it was. The other looks then change what's theirs.
+        UserDefaults.standard.removeObject(forKey: Self.beforeLagoon)
+        if let saved { setOptions(saved.sorted { $0.key < $1.key }.map { ($0.key, $0.value) }) }
+        else if c.bool("side:enabled") || c.text("dashboard:edge") == "bottom" { setOptions([("side:enabled", "false"), ("dashboard:edge", "top")]) }
+        if saved != nil, name == "linux" { return }
         switch name {
         case "windows":
             newDock.useStyle("win11")
@@ -817,7 +861,7 @@ final class AppController: NSObject, NSApplicationDelegate {
             let title = ["auto": "From the wallpaper", "custom": "Your own colors"][item.name] ?? item.name.capitalized
             return set(title, colors: [item.theme.accentA, item.theme.accentB], "decoration:theme", item.name)
         }
-        let looks = [("linux", "Tessera"), ("windows", "Like Windows"), ("mac", "Like a Mac")].map { name, title -> MenuEntry in MenuEntry(title, symbol: "wand.and.stars") { [weak self] in self?.useLook(name) } }
+        let looks = [("linux", "Tessera"), ("lagoon", "Lagoon"), ("windows", "Like Windows"), ("mac", "Like a Mac")].map { name, title -> MenuEntry in MenuEntry(title, symbol: "wand.and.stars") { [weak self] in self?.useLook(name) } }
         let sides = ["left", "right", "top"].map { side -> MenuEntry in set(side.capitalized, "bar:position", side) }
         let widgetItems = WidgetBoard.sizes.map { item -> MenuEntry in
             let key = "widgets:" + item.name, on = c.bool("widgets:enabled") && c.bool(key)
@@ -833,6 +877,7 @@ final class AppController: NSObject, NSApplicationDelegate {
             MenuEntry("Wallpaper", symbol: "photo", children: walls),
             MenuEntry("Theme", symbol: "paintpalette", children: themes),
             MenuEntry("Whole look", symbol: "wand.and.stars", children: looks),
+            set("Side menu", "side:enabled", c.bool("side:enabled") ? "false" : "true", on: c.bool("side:enabled")),
             MenuEntry("Bar", symbol: "sidebar.left", children: sides),
             MenuEntry("Widgets", symbol: "widget.small", children: widgetItems),
             .separator,
@@ -1001,6 +1046,7 @@ final class AppController: NSObject, NSApplicationDelegate {
         if usedTools { devTools.restyle() }
         thisMac?.restyle()
         lyricsEditor?.restyle()
+        smallLauncher.settingsChanged()
         applyDesktop()
         applySystem()
         newDock.refreshColors()
@@ -1057,6 +1103,10 @@ final class AppController: NSObject, NSApplicationDelegate {
         model.useLook = { [weak self] in self?.useLook($0) }
         model.reveal = { [weak self] in self?.goTo($0) }
         model.typeInDashboard = { [weak self] in self?.dashboard.takeKeys { self?.focusSearchField(in: $0) } }
+        model.openSmallLauncher = { [weak self] in self?.toggleSmallLauncher() }
+        model.showWeather = { [weak self] in self?.showWeather() }
+        model.openBrowser = { [weak self] in self?.openBrowser() }
+        model.showLevels = { [weak self] in self?.showLevels() }
         model.openThisMac = { [weak self] in self?.openThisMac() }
         model.editLyrics = { [weak self] in self?.editLyrics() }
         launcher.close = { [weak self] in self?.closeOverlays() }
@@ -1078,9 +1128,13 @@ final class AppController: NSObject, NSApplicationDelegate {
             ("About this Mac", "laptopcomputer", { [weak self] in self?.model.openThisMac() }),
             ("Your own lyrics", "music.mic", { [weak self] in self?.model.editLyrics() }),
             ("Notes and to-dos", "checklist", { [weak self] in self?.perform(.notes) }),
+            ("Side menu", "sidebar.left", { [weak self] in self?.perform(.toggleSideMenu) }),
+            ("Style: Lagoon", "drop", { [weak self] in self?.useLook("lagoon") }),
+            ("Style: Tessera", "square.grid.2x2.fill", { [weak self] in self?.useLook("linux") }),
             ("Dev Tools", "hammer", { [weak self] in self?.openTool("menu") }),
             ("Task Manager", "chart.bar.xaxis", { [weak self] in self?.openTool("tasks") }),
             ("Lyrics window", "music.mic", { [weak self] in self?.openTool("lyrics") }),
+            ("Music", "music.note.list", { [weak self] in self?.openTool("music") }),
             ("Wallpapers", "photo.on.rectangle.angled", { [weak self] in self?.toggleWallpapers() }),
             ("Next wallpaper", "photo", { [weak self] in self?.nextWallpaper() }),
             ("Random wallpaper", "shuffle", { [weak self] in self?.randomWallpaper() }),
@@ -1112,7 +1166,7 @@ final class AppController: NSObject, NSApplicationDelegate {
     /// Unfinished tools stay out of the launcher until somebody turns them on.
     private func showCommands() {
         let tools = store.config.bool("dev:enabled")
-        launcher.setCommands(commands.filter { tools || !["Dev Tools", "Task Manager", "Lyrics window"].contains($0.name) })
+        launcher.setCommands(commands.filter { tools || !["Dev Tools", "Task Manager", "Lyrics window", "Music"].contains($0.name) })
     }
 
     private var commands: [(name: String, symbol: String, run: @MainActor () -> Void)] = []
@@ -1146,6 +1200,7 @@ final class AppController: NSObject, NSApplicationDelegate {
         case .settings: openSettings()
         case .devTools: openTool("menu")
         case .taskManager: openTool("tasks")
+        case .toggleSideMenu: setOptions([("side:enabled", store.config.bool("side:enabled") ? "false" : "true")])
         case .toggleBar: barHidden.toggle(); screensChanged()
         case .reload: store.load()
         case .lock: lock(automatic: false)
@@ -1230,8 +1285,42 @@ final class AppController: NSObject, NSApplicationDelegate {
         tray.onHidden = { [weak self] in self?.toastPanel.orderOut(nil); self?.model.holdsToasts = false }
         host(MapView(model: model) { [weak self] in self?.flyOnMap(to: $0) }, in: mapPanel)
         model.onToasts = { [weak self] in self?.showToasts() }
+        model.music.connect(newDock.media)
+        model.music.notify = { [weak self] in self?.model.notify($0, $1, symbol: $2) }
+        makeDashboard()
+        wallpapers = Drawer(edge: .bottom, size: WallpaperStrip.size, keys: true, model: model) { WallpaperStrip(model: model, strip: strip, library: library) }
+        session = Drawer(edge: .right, size: SessionView.size, keys: true, model: model) { SessionView(model: model, picture: model.sessionPicture) { [weak self] in self?.session.close() } }
+        makeQuickDrawer()
+        host(DeskFetch(model: model, pictures: model.fetchPicture), in: deskFetch)
+        deskFetch.ignoresMouseEvents = true
+        for p in [launcherPanel, overviewPanel] {
+            p.acceptsKeys = true
+            NotificationCenter.default.addObserver(forName: NSWindow.didResignKeyNotification, object: p, queue: .main) { _ in
+                MainActor.assumeIsolated { if !PopMenu.shared.isOpen { self.model.zoomedOut = false; p.orderOut(nil) } }
+            }
+        }
+        NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            guard let self else { return event }
+            if event.window === self.launcherPanel || self.smallLauncher.owns(event.window) || (self.dockHost.owns(event.window) && self.dockHost.isExpanded) { return self.launcher.key(event) ? nil : event }
+            if PopMenu.shared.isOpen { return event }
+            if self.wallpapers.owns(event.window) { return self.strip.key(event) ? nil : event }
+            if event.keyCode == 53, event.window === self.overviewPanel || self.session.owns(event.window) || self.quick.owns(event.window) || self.dashboard.owns(event.window) { self.closeOverlays(); return nil }
+            return event
+        }
+    }
+
+    private var dashboardEdge: DrawerEdge { store.config.text("dashboard:edge") == "bottom" ? .bottom : .top }
+
+    /// From above, or from below.
+    private func makeDashboard() {
+        guard dashboard?.edge != dashboardEdge else { return }
+        if let old = dashboard {
+            old.close()
+            // Until it has flowed back.
+            after(1) { _ = old.isOpen }
+        }
         let media = newDock.media
-        dashboard = Drawer(edge: .top, size: DashboardView.size, keys: false, types: true, model: model) { DashboardView(model: model, media: media, weather: model.weather, lyrics: model.lyrics) }
+        dashboard = Drawer(edge: dashboardEdge, size: DashboardView.size, keys: false, types: true, model: model) { DashboardView(model: model, media: media, weather: model.weather, lyrics: model.lyrics) }
         dashboard.onOpen = { [weak self] in
             guard let self else { return }
             self.newDock.startMedia(for: "dashboard")
@@ -1246,25 +1335,6 @@ final class AppController: NSObject, NSApplicationDelegate {
             self?.dashboardWatch?.invalidate()
             self?.dashboardWatch = nil
         }
-        wallpapers = Drawer(edge: .bottom, size: WallpaperStrip.size, keys: true, model: model) { WallpaperStrip(model: model, strip: strip, library: library) }
-        session = Drawer(edge: .right, size: SessionView.size, keys: true, model: model) { SessionView(model: model, picture: model.sessionPicture) { [weak self] in self?.session.close() } }
-        makeQuickDrawer()
-        host(DeskFetch(model: model, pictures: model.fetchPicture), in: deskFetch)
-        deskFetch.ignoresMouseEvents = true
-        for p in [launcherPanel, overviewPanel] {
-            p.acceptsKeys = true
-            NotificationCenter.default.addObserver(forName: NSWindow.didResignKeyNotification, object: p, queue: .main) { _ in
-                MainActor.assumeIsolated { if !PopMenu.shared.isOpen { self.model.zoomedOut = false; p.orderOut(nil) } }
-            }
-        }
-        NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            guard let self else { return event }
-            if event.window === self.launcherPanel || (self.dockHost.owns(event.window) && self.dockHost.isExpanded) { return self.launcher.key(event) ? nil : event }
-            if PopMenu.shared.isOpen { return event }
-            if self.wallpapers.owns(event.window) { return self.strip.key(event) ? nil : event }
-            if event.keyCode == 53, event.window === self.overviewPanel || self.session.owns(event.window) || self.quick.owns(event.window) || self.dashboard.owns(event.window) { self.closeOverlays(); return nil }
-            return event
-        }
     }
 
     /// The panel only exists on screen while there's something in it, so it never blocks clicks.
@@ -1276,17 +1346,19 @@ final class AppController: NSObject, NSApplicationDelegate {
     /// A Mac set to hide its menu bar lets our bar have the very top of the screen.
     private var menuBarHides: Bool { UserDefaults.standard.bool(forKey: "_HIHideMenuBar") }
 
-    private struct ScreenLayout { var bar: CGRect; var usable: CGRect; var notch: Bool }
+    private struct ScreenLayout { var bar: CGRect; var usable: CGRect; var notch: Bool; /** Everything the frame leaves free, and the part of it that the side menu takes. */ var hole: CGRect; var side: CGRect?; /** What the frame goes around. A dock that isn't one piece with it stands inside. */ var opening: CGRect }
 
     /// The infinite desktop can have the whole screen to itself.
     private var fills: Bool { model.fillsScreen }
     /// On the Mac's own desktop nothing of Tessera is in the way, apart from the button back.
     private var bare: Bool { !desktopOn && !store.config.bool("desktop:keep_bars") }
     private var showsBar: Bool { store.config.bool("bar:enabled") && !barHidden && !fills && !bare }
+    private var isClear: Bool { store.config.text("bar:style") == "clear" }
     private var framed: Bool { store.config.text("bar:style") == "frame" && !barHidden && !fills && !bare }
 
     /// The side the bar is on. If NewDock is already there, the bar takes the other side.
     private var barSide: DrawerEdge {
+        if isClear { return .top }
         switch store.config.text("bar:position") {
         case "top": return .top
         case "right": return newDock.isRunning && newDock.edge == .right ? .left : .right
@@ -1295,7 +1367,7 @@ final class AppController: NSObject, NSApplicationDelegate {
     }
 
     private var barSize: CGFloat {
-        let c = store.config, extra: CGFloat = ["frame", "solid"].contains(c.text("bar:style")) ? 0 : 6
+        let c = store.config, extra: CGFloat = isClear ? ClearBar.sound : ["frame", "solid"].contains(c.text("bar:style")) ? 0 : 6
         return barSide == .top ? c.number("bar:height") + extra : c.number("bar:width") + extra * 2
     }
 
@@ -1317,6 +1389,8 @@ final class AppController: NSObject, NSApplicationDelegate {
         if side == .left { left = max(left, bar) } else if side == .right { right = max(right, bar) }
 
         // NewDock lives on the main display, and counts as part of the screen's edge.
+        /// How far the dock pushes things up without being a part of the frame.
+        var dockLift: CGFloat = 0
         var dockBottom: CGFloat = 0
         if newDock.isRunning, !fills, !bare, screen.displayID == NSScreen.screens.first?.displayID {
             let size = newDock.reserved
@@ -1329,21 +1403,34 @@ final class AppController: NSObject, NSApplicationDelegate {
         }
         if dockHost.reserved > 0, !bare, screen.displayID == NSScreen.screens.first?.displayID, !(newDock.isRunning && newDock.edge == .bottom) {
             bottom = max(bottom, dockHost.reserved)
-            if framed { dockBottom = dockHost.reserved }
+            if framed, dockHost.merges { dockBottom = dockHost.reserved } else if framed { dockLift = dockHost.reserved - edge }
         }
         // Apple's Dock, for anyone who keeps it.
         left = max(left, visible.minX - full.minX)
         right = max(right, full.maxX - visible.maxX)
         bottom = max(bottom, visible.minY - full.minY)
 
-        let usable = CGRect(x: full.minX + left, y: full.minY + bottom, width: max(full.width - left - right, 300), height: max(full.height - upper - bottom, 200))
+        let hole = CGRect(x: full.minX + left, y: full.minY + bottom, width: max(full.width - left - right, 300), height: max(full.height - upper - bottom, 200))
+        var usable = hole, menu: CGRect?
+        let wide = store.config.number("side:width") + SideMenu.gap
+        if store.config.bool("side:enabled"), !fills, !bare, screen.displayID == NSScreen.screens.first?.displayID, hole.width - wide > 500 {
+            menu = CGRect(x: sideOnRight ? hole.maxX - wide : hole.minX, y: hole.minY + SideMenu.gap, width: wide, height: hole.height - SideMenu.gap * 2)
+            if !sideOnRight { usable.origin.x += wide }
+            usable.size.width -= wide
+        }
         let barFrame: CGRect
         switch side {
         case .right: barFrame = CGRect(x: full.maxX - barSize, y: full.minY + dockBottom, width: barSize, height: ceiling(of: screen) - full.minY - dockBottom)
         case .top, .bottom: barFrame = CGRect(x: full.minX, y: top(of: screen) - barSize, width: full.width, height: barSize)
         case .left: barFrame = CGRect(x: full.minX, y: full.minY + dockBottom, width: barSize, height: ceiling(of: screen) - full.minY - dockBottom)
         }
-        return ScreenLayout(bar: barFrame, usable: usable, notch: screen.safeAreaInsets.top > 0 && menuBarHides)
+        return ScreenLayout(bar: barFrame, usable: usable, notch: screen.safeAreaInsets.top > 0 && menuBarHides, hole: hole, side: menu, opening: CGRect(x: hole.minX, y: hole.minY - dockLift, width: hole.width, height: hole.height + dockLift))
+    }
+    private var sideOnRight: Bool { store.config.text("side:position") == "right" }
+    /// Sound and brightness come from the side where neither the bar nor the menu is.
+    private var levelsEdge: DrawerEdge {
+        if barSide == .top { return store.config.bool("side:enabled") && sideOnRight ? .left : .right }
+        return barSide == .right ? .left : .right
     }
 
     private func currentMonitors() -> [Monitor] {
@@ -1373,16 +1460,19 @@ final class AppController: NSObject, NSApplicationDelegate {
             levelsStrips[id]?.place(nil)
             levelsStrips[id] = nil
         }
-        let layouts = all.map { (screen: $0, hole: layout(of: $0).usable) }
+        if isClear, showsBar { if clearBar.start(model) { newDock.startMedia(for: "bar") } } else if clearBar.stop() { newDock.stopMedia(for: "bar") }
+        makeDashboard()
+        let layouts = all.map { (screen: $0, hole: layout(of: $0).opening) }
         frame.layout(layouts, on: framed, color: model.look.theme.base, radius: store.config.number("frame:rounding"), animated: model.animates)
         for s in all {
             let l = layout(of: s), id = s.displayID
             let isNew = bars[id] == nil, bar = bars[id] ?? OverlayPanel(level: .floating)
             bars[id] = bar
-            let kind = (barSide == .top ? "top \(l.notch)" : "side") + " \(store.config.bool("taskbar:enabled"))"
+            let kind = (isClear ? "clear \(l.notch)" : barSide == .top ? "top \(l.notch)" : "side") + " \(store.config.bool("taskbar:enabled"))"
             if isNew || barKinds[id] != kind {
                 barKinds[id] = kind
-                if barSide == .top { host(BarView(model: model, display: id, hasNotch: l.notch, startIcon: startIcon()), in: bar) }
+                if isClear { host(ClearBar(model: model, state: clearBar, media: newDock.media, dock: dockHost.dock, display: id, hasNotch: l.notch), in: bar) }
+                else if barSide == .top { host(BarView(model: model, display: id, hasNotch: l.notch, startIcon: startIcon()), in: bar) }
                 else { host(SideBarView(model: model, display: id, startIcon: startIcon()), in: bar) }
             }
             bar.setFrame(l.bar, display: true)
@@ -1396,24 +1486,35 @@ final class AppController: NSObject, NSApplicationDelegate {
             let isCovered = covered.contains(id), c = store.config
             let strip = strips[id] ?? HoverStrip { [weak self] in self?.openDashboard(on: id) }
             strips[id] = strip
-            let reach = full(s, l)
-            strip.place(!isCovered && !bare && c.bool("frame:dashboard_hover") && (fills || framed && barSide != .top) ? reach : nil)
+            // From below only while nothing else is always there. The dock keeps the part next to it.
+            let below = dashboardEdge == .bottom, floor = l.usable.minY - s.frame.minY, calm = floor < 15
+            let reach = below ? CGRect(x: l.usable.midX - 210, y: s.frame.minY, width: 420, height: max(floor, 3)) : full(s, l)
+            strip.place(!isCovered && !bare && c.bool("frame:dashboard_hover") && (below ? calm : fills || framed && barSide != .top) ? reach : nil)
 
             let low = dockStrips[id] ?? HoverStrip { [weak self] in self?.openDock(expanded: false, on: id) }
             dockStrips[id] = low
             // NewDock or the Mac's Dock may be there already.
             let hovers = fills ? c.text("infinite:bar") == "hover" : c.bool("dock:enabled") && c.text("dock:show") == "hover"
             let free = !bare && !(newDock.isRunning && !fills && newDock.edge == .bottom && id == all.first?.displayID) && s.visibleFrame.minY - s.frame.minY < 5
-            let edge = CGRect(x: l.usable.midX - 260, y: s.frame.minY, width: 520, height: max(min(l.usable.minY - s.frame.minY, 14), 3))
+            var edge = CGRect(x: l.usable.midX - 260, y: s.frame.minY, width: 520, height: max(min(floor, 14), 3))
+            if below, calm, c.bool("frame:dashboard_hover") {
+                // Away from the side menu, so the pointer doesn't cross it.
+                let room = max(min(l.usable.width / 2 - 230, 420), 80)
+                edge.origin.x = sideOnRight ? l.usable.midX - 230 - room : l.usable.midX + 230
+                edge.size.width = room
+            }
             low.place(!isCovered && hovers && free ? edge : nil)
 
             let side = levelsStrips[id] ?? HoverStrip { [weak self] in self?.hoverLevels(on: id) }
             levelsStrips[id] = side
-            let onLeft = barSide == .right, reach2 = max(min(onLeft ? l.usable.minX - s.frame.minX : s.frame.maxX - l.usable.maxX, 12), 3)
+            let onLeft = levelsEdge == .left, reach2 = max(min(onLeft ? l.hole.minX - s.frame.minX : s.frame.maxX - l.hole.maxX, 12), 3)
             let takenByDock = newDock.isRunning && !fills && newDock.edge == (onLeft ? .left : .right) && id == all.first?.displayID
             side.place(!isCovered && !bare && !takenByDock && c.bool("frame:levels_hover") ? CGRect(x: onLeft ? s.frame.minX : s.frame.maxX - reach2, y: l.usable.midY - 170, width: reach2, height: 340) : nil)
         }
-        if let main = all.first { dockHost.placeBar(main.frame, visible: !bare && !covered.contains(main.displayID)) }
+        if let main = all.first {
+            dockHost.placeBar(main.frame, visible: !bare && !covered.contains(main.displayID))
+            sideMenu.show(covered.contains(main.displayID) ? nil : layout(of: main).side, onRight: sideOnRight)
+        }
         showPanels()
 
         guard let main = all.first else { return }
@@ -1508,6 +1609,7 @@ final class AppController: NSObject, NSApplicationDelegate {
         quick.close()
         wallpapers.close()
         dockHost.close()
+        if smallLauncher.isOpen { smallLauncher.close() }
         levels?.close()
         closePeek()
     }
@@ -1519,9 +1621,17 @@ final class AppController: NSObject, NSApplicationDelegate {
         dockHost.open(in: layout(of: screen).usable, expanded: expanded)
     }
 
+    private func toggleSmallLauncher() {
+        if smallLauncher.isOpen { smallLauncher.close(); return }
+        closeOverlays()
+        newDock.hideFlyouts()
+        smallLauncher.open(in: layout(of: activeScreen).usable, fromTop: barSide == .top)
+    }
+
     private func openLauncher() {
         switch store.config.text("launcher:style") {
         case "newdock" where newDock.isRunning && !newDock.isCovered: closeOverlays(); newDock.toggleStart()
+        case "mini": toggleSmallLauncher()
         case "drawer": if dockHost.isOpen, dockHost.isExpanded { closeOverlays() } else { openDock(expanded: true) }
         default: toggleLauncher()
         }
@@ -1542,9 +1652,9 @@ final class AppController: NSObject, NSApplicationDelegate {
         var entered = false, away = 0
         dashboardWatch = every(0.1) { [weak self] in
             guard let self else { return }
-            // Including the strip of frame above it.
-            let f = self.dashboard.frame
-            let near = CGRect(x: f.minX - 50, y: f.minY - 40, width: f.width + 100, height: f.height + 120)
+            // Including the strip of frame behind it.
+            let f = self.dashboard.frame, below: CGFloat = self.dashboard.edge == .bottom ? 80 : 40
+            let near = CGRect(x: f.minX - 50, y: f.minY - below, width: f.width + 100, height: f.height + 120)
             if PopMenu.shared.isOpen || self.dashboard.isTyping { entered = true; away = 0; return }
             if near.contains(NSEvent.mouseLocation) || NSEvent.pressedMouseButtons != 0 { entered = true; away = 0; return }
             // Slipping off the edge for a moment isn't leaving.
@@ -1554,6 +1664,12 @@ final class AppController: NSObject, NSApplicationDelegate {
     }
 
     private func toggleDashboard() { if dashboard.isOpen { dashboard.close() } else { openDashboard(on: activeScreen.displayID) } }
+
+    private func showWeather() {
+        if dashboard.isOpen, model.dashboardTab == "weather" { dashboard.close(); return }
+        model.dashboardTab = "weather"
+        openDashboard(on: activeScreen.displayID)
+    }
 
     private func toggleNotes(typing: Bool = true) {
         if dashboard.isOpen, model.dashboardTab == "notes" { dashboard.close(); return }
@@ -1582,7 +1698,7 @@ final class AppController: NSObject, NSApplicationDelegate {
         if session.isOpen { session.close(); return }
         closeOverlays()
         model.sessionPicture.refresh()
-        session.open(in: layout(of: activeScreen).usable, along: 0.5)
+        session.open(in: layout(of: activeScreen).hole, along: 0.5)
     }
 
     private func toggleLauncher() {
@@ -1613,7 +1729,7 @@ final class AppController: NSObject, NSApplicationDelegate {
         if quick.isOpen { quick.close(); return }
         closeOverlays()
         makeQuickDrawer()
-        quick.open(in: layout(of: activeScreen).usable, along: barSide == .top ? 1 : 0)
+        quick.open(in: layout(of: activeScreen).hole, along: barSide == .top ? 1 : 0)
     }
 
     private func toggleOverview() {
@@ -1690,7 +1806,7 @@ final class AppController: NSObject, NSApplicationDelegate {
             case "bluetooth": bluetooth.start()
             case "audio": audio.start()
             case "privacy": permissions.start()
-            case "home": checkParts()
+            case "about": checkParts()
             default: break
             }
         }

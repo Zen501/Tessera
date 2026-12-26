@@ -92,6 +92,12 @@ struct BarView: View {
                         reading(model.system.charging ? "battery.100.bolt" : b > 60 ? "battery.75" : b > 20 ? "battery.50" : "battery.25", "\(b)%")
                             .foregroundStyle(b <= 20 && !model.system.charging ? Color.orange : look.text)
                     }
+                }
+                .padding(.horizontal, 9).frame(maxHeight: .infinity)
+            }
+            HoverButton(look: look, help: "Dashboard", action: { model.perform(.dashboard) }) {
+                HStack(spacing: 6) {
+                    Image(systemName: "calendar").font(.system(size: 11, weight: .semibold)).foregroundStyle(look.accent).overlay(alignment: .topTrailing) { DueDot(notes: model.notes).offset(x: 5, y: -4) }
                     Text(Self.clock(model.now, full: model.config.bool("bar:clock_24h"))).monospacedDigit().fontWeight(.semibold)
                 }
                 .padding(.horizontal, 9).frame(maxHeight: .infinity)

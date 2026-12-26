@@ -57,6 +57,7 @@ public enum Action: Equatable, Sendable {
     case quickSettings
     case settings
     case toggleBar
+    case toggleSideMenu
     case reload
     case lock
     case terminal
@@ -136,6 +137,7 @@ public enum Action: Equatable, Sendable {
         case "quicksettings": return .quickSettings
         case "settings": return .settings
         case "togglebar": return .toggleBar
+        case "togglesidemenu": return .toggleSideMenu
         case "reload": return .reload
         case "lock": return .lock
         case "terminal": return .terminal

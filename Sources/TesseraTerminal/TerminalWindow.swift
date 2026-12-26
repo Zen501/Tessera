@@ -164,6 +164,7 @@ final class TerminalWindow: NSWindowController, NSWindowDelegate, NSTextFieldDel
         let s = look.scheme, opacity = CGFloat(look.config.number("background_opacity"))
         CATransaction.begin()
         CATransaction.setAnimationDuration(look.config.bool("animations") ? 0.3 : 0)
+        (w as? LiveWindow)?.seesThrough = opacity < 1
         root.back.backgroundColor = .hex(s.background, opacity)
         CATransaction.commit()
         w.appearance = NSAppearance(named: Scheme.luminance(s.background) > 0.4 ? .aqua : .darkAqua)

@@ -465,7 +465,7 @@ private struct Burst: Shape {
     }
 }
 
-private struct MediaButtons: View {
+struct MediaButtons: View {
     let look: Look
     @ObservedObject var media: MediaCenter
     let size: CGFloat
@@ -546,11 +546,12 @@ private struct CityPicker: View {
 }
 
 /// The words, with the line that's being sung in the middle.
-private struct LyricsView: View {
+struct LyricsView: View {
     let look: Look
     @ObservedObject var lyrics: LyricsCenter
     let animates: Bool
     let add: () -> Void
+    var size: CGFloat = 16, side: CGFloat = 24
 
     var body: some View {
         switch lyrics.state {
@@ -581,10 +582,10 @@ private struct LyricsView: View {
                         ForEach(l.lines) { line in
                             let now = line.id == lyrics.line
                             Text(line.text.isEmpty ? "♪" : line.text)
-                                .font(.system(size: 16, weight: now ? .bold : .medium, design: .rounded))
+                                .font(.system(size: size, weight: now ? .bold : .medium, design: .rounded))
                                 .foregroundStyle(now ? look.accent : look.text.opacity(lyrics.follows ? 0.42 : 0.85))
                                 .scaleEffect(now ? 1.08 : 1)
-                                .multilineTextAlignment(.center).frame(maxWidth: .infinity).padding(.horizontal, 24)
+                                .multilineTextAlignment(.center).frame(maxWidth: .infinity).padding(.horizontal, side)
                                 .id(line.id)
                         }
                     }

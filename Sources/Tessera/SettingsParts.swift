@@ -9,11 +9,16 @@ struct SettingsGroup<Content: View>: View {
     var title = ""
     var note = ""
     @ViewBuilder let content: () -> Content
+    @ObservedObject private var spot = SettingsSpot.shared
+
+    init(look: Look, title: String = "", note: String = "", @ViewBuilder content: @escaping () -> Content) { self.look = look; self.title = title; self.note = note; self.content = content }
 
     var body: some View {
+        let lit = !title.isEmpty && spot.lit == title
         VStack(alignment: .leading, spacing: 8) {
-            if !title.isEmpty { Text(L(title)).font(.system(size: 13, weight: .medium)).padding(.leading, 6) }
+            if !title.isEmpty { Text(L(title)).font(.system(size: 13, weight: .medium)).foregroundStyle(lit ? look.accent : look.text).padding(.leading, 6).padding(.top, 4).id(title) }
             VStack(spacing: 2) { content() }.clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(look.accent.opacity(lit ? 0.9 : 0), lineWidth: 2).allowsHitTesting(false))
             if !note.isEmpty { Text(L(note)).font(.system(size: 11)).foregroundStyle(look.dim).fixedSize(horizontal: false, vertical: true).padding(.horizontal, 6) }
         }
         .frame(maxWidth: .infinity, alignment: .leading)

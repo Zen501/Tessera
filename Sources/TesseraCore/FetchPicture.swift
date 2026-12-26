@@ -3,8 +3,8 @@ import Foundation
 /// A picture you chose for one place in Tessera. It keeps a copy of its own,
 /// so it still works after the original has moved, and nothing else has to be read.
 public struct FetchPicture: Sendable {
-    /// Next to tesserafetch, in the menu for locking and shutting down, at the start of the bar, and in "About this Mac".
-    public static let fetch = FetchPicture(name: "fetch-picture"), session = FetchPicture(name: "session-picture"), bar = FetchPicture(name: "bar-picture"), mac = FetchPicture(name: "mac-picture")
+    /// Next to tesserafetch, in the menu for locking and shutting down, at the start of the bar, in "About this Mac", and your photo in Settings.
+    public static let fetch = FetchPicture(name: "fetch-picture"), session = FetchPicture(name: "session-picture"), bar = FetchPicture(name: "bar-picture"), mac = FetchPicture(name: "mac-picture"), face = FetchPicture(name: "face-picture"), lock = FetchPicture(name: "lock-picture")
     let name: String
     /// Every chip has a picture of its own: "chip-m3-pro.png" is for the Apple M3 Pro.
     public static func chip(_ name: String) -> FetchPicture {

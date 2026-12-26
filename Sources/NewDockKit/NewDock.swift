@@ -46,6 +46,20 @@ public final class MediaCenter: ObservableObject {
     /// How far into the song it is and how long it lasts, in seconds. nil when the player doesn't say.
     public fileprivate(set) var position: (@escaping @MainActor ((at: Double, of: Double)?) -> Void) -> Void = { $0(nil) }
     fileprivate var sub: AnyCancellable?
+
+    /// Music that the host plays itself. It comes before everything else while it plays.
+    public struct Own {
+        public var title: String, artist: String, source: String, isPlaying: Bool, artwork: NSImage?
+        public init(title: String, artist: String, source: String, isPlaying: Bool, artwork: NSImage?) { self.title = title; self.artist = artist; self.source = source; self.isPlaying = isPlaying; self.artwork = artwork }
+    }
+    public struct Remote {
+        public var previous: () -> Void, playPause: () -> Void, next: () -> Void, position: () -> (at: Double, of: Double)?
+        public init(previous: @escaping () -> Void, playPause: @escaping () -> Void, next: @escaping () -> Void, position: @escaping () -> (at: Double, of: Double)?) { self.previous = previous; self.playPause = playPause; self.next = next; self.position = position }
+    }
+    fileprivate var own: Own?, remote: Remote?, update: () -> Void = {}
+    /// The host's music is what's shown now.
+    @Published public fileprivate(set) var isOwn = false
+    public func use(_ own: Own?, _ remote: Remote?) { self.own = own; self.remote = remote; update() }
 }
 
 /// NewDock as a part of Tessera: the taskbar, Start menu, Quick Settings and ^ monitor.
@@ -144,27 +158,40 @@ public final class NewDock {
     /// Now Playing for the dashboard. Only looks for music between `startMedia` and `stopMedia`.
     public private(set) lazy var media: MediaCenter = {
         let m = MediaCenter(), state = quickState
-        m.previous = { state.media(.previous) }
-        m.playPause = { state.media(.playPause) }
-        m.next = { state.media(.next) }
+        m.previous = { [weak m] in if let m, m.isOwn { m.remote?.previous() } else { state.media(.previous) } }
+        m.playPause = { [weak m] in if let m, m.isOwn { m.remote?.playPause() } else { state.media(.playPause) } }
+        m.next = { [weak m] in if let m, m.isOwn { m.remote?.next() } else { state.media(.next) } }
         // The quick settings switch by a number of steps.
         m.select = { state.select($0 - state.selected) }
-        m.position = { NowPlaying.position(of: state.nowPlaying, $0) }
-        // The news comes just before the change, so the values are read one turn later.
-        m.sub = state.objectWillChange.receive(on: DispatchQueue.main).sink { [weak m] _ in
-            MainActor.assumeIsolated {
-                guard let m else { return }
-                let now = state.nowPlaying
-                if m.title != now?.title ?? "" { m.title = now?.title ?? "" }
-                if m.artist != now?.artist ?? "" { m.artist = now?.artist ?? "" }
-                if m.source != now?.source ?? "" { m.source = now?.source ?? "" }
-                if m.isPlaying != (now?.isPlaying ?? false) { m.isPlaying = now?.isPlaying ?? false }
-                if m.artwork !== now?.artwork { m.artwork = now?.artwork }
-                if m.icon !== now?.appIcon { m.icon = now?.appIcon }
-                if m.count != state.sessions.count { m.count = state.sessions.count }
-                if m.selected != state.selected { m.selected = state.selected }
+        m.position = { [weak m] done in if let m, m.isOwn { done(m.remote?.position()) } else { NowPlaying.position(of: state.nowPlaying, done) } }
+        m.update = { [weak m] in
+            guard let m else { return }
+            let now = state.nowPlaying
+            // Paused, it makes room for whatever else is playing.
+            let mine = m.own.map { $0.isPlaying || now?.isPlaying != true } == true ? m.own : nil
+            if m.isOwn != (mine != nil) { m.isOwn = mine != nil }
+            if let o = mine {
+                if m.title != o.title { m.title = o.title }
+                if m.artist != o.artist { m.artist = o.artist }
+                if m.source != o.source { m.source = o.source }
+                if m.isPlaying != o.isPlaying { m.isPlaying = o.isPlaying }
+                if m.artwork !== o.artwork { m.artwork = o.artwork }
+                if m.icon != nil { m.icon = nil }
+                if m.count != 1 { m.count = 1 }
+                if m.selected != 0 { m.selected = 0 }
+                return
             }
+            if m.title != now?.title ?? "" { m.title = now?.title ?? "" }
+            if m.artist != now?.artist ?? "" { m.artist = now?.artist ?? "" }
+            if m.source != now?.source ?? "" { m.source = now?.source ?? "" }
+            if m.isPlaying != (now?.isPlaying ?? false) { m.isPlaying = now?.isPlaying ?? false }
+            if m.artwork !== now?.artwork { m.artwork = now?.artwork }
+            if m.icon !== now?.appIcon { m.icon = now?.appIcon }
+            if m.count != state.sessions.count { m.count = state.sessions.count }
+            if m.selected != state.selected { m.selected = state.selected }
         }
+        // The news comes just before the change, so the values are read one turn later.
+        m.sub = state.objectWillChange.receive(on: DispatchQueue.main).sink { [weak m] _ in MainActor.assumeIsolated { m?.update() } }
         return m
     }()
 

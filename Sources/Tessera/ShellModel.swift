@@ -74,6 +74,12 @@ final class ShellModel: ObservableObject {
     @Published var now = Date()
     @Published var settingsTab = "home"
     @Published var dashboardTab = "home"
+    /// Opens Settings on a page, and glides to one group of it.
+    func showSettings(_ page: String, at group: String = "") {
+        settingsTab = page
+        SettingsSpot.shared.go(group)
+        perform(.settings)
+    }
     let notes = NotesModel()
 
     var onToasts: (() -> Void)?
@@ -85,7 +91,7 @@ final class ShellModel: ObservableObject {
     /// Tessera's own windows would be underneath as well.
     func level(onTop: Bool) -> NSWindow.Level { onTop || showsBoard ? .floating : .normal }
     let weather = WeatherCenter()
-    let fetchPicture = FetchPictureModel(.fetch), sessionPicture = FetchPictureModel(.session), barPicture = FetchPictureModel(.bar, pixels: 160), macPicture = FetchPictureModel(.mac)
+    let fetchPicture = FetchPictureModel(.fetch), sessionPicture = FetchPictureModel(.session), barPicture = FetchPictureModel(.bar, pixels: 160), macPicture = FetchPictureModel(.mac), facePicture = FetchPictureModel(.face), lockPicture = FetchPictureModel(.lock)
     private var chipPictures: [String: FetchPictureModel] = [:]
     /// The picture that belongs to a chip with this name.
     func chipPicture(_ name: String) -> FetchPictureModel {
@@ -95,6 +101,8 @@ final class ShellModel: ObservableObject {
         return m
     }
     let lyrics = LyricsCenter()
+    /// Your own songs and videos.
+    let music = MusicPlayer()
     let levels = LevelsModel()
 
     var perform: (Action) -> Void = { _ in }
@@ -110,6 +118,12 @@ final class ShellModel: ObservableObject {
     var togglePause: () -> Void = {}
     /// "menu", "tasks" or "cpu".
     var openTool: (String) -> Void = { _ in }
+    /// Sound and brightness, for a moment.
+    var showLevels: () -> Void = {}
+    var openSmallLauncher: () -> Void = {}
+    var openBrowser: () -> Void = {}
+    /// The dashboard on its weather page, where a city can be chosen.
+    var showWeather: () -> Void = {}
     var openThisMac: () -> Void = {}
     /// Words of your own for the song that's playing.
     var editLyrics: () -> Void = {}
@@ -118,7 +132,7 @@ final class ShellModel: ObservableObject {
     var overview: () -> [(id: Int, active: Bool, windows: [MiniWindow])] = { [] }
     var moveWindow: (WindowID, Int) -> Void = { _, _ in }
     var reveal: (WindowID) -> Void = { _ in }
-    /// Sets icons, dock and bar together: windows, mac or linux.
+    /// Sets icons, dock and bar together: linux (that's Tessera's own), lagoon, windows or mac.
     var useLook: (String) -> Void = { _ in }
 
     private var icons: [String: NSImage] = [:]

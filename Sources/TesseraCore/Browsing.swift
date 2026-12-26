@@ -65,6 +65,31 @@ public enum Browsing {
         }
     }
 
+    // MARK: Not the place for it
+
+    public enum Care: Equatable, Sendable { case mail, bank }
+
+    private static let mail = ["mail.google.com", "gmail.com", "outlook.com", "outlook.live.com", "outlook.office.com", "outlook.office365.com", "hotmail.com", "login.live.com", "login.microsoftonline.com",
+                               "mail.yahoo.com", "login.yahoo.com", "mail.aol.com", "icloud.com", "proton.me", "protonmail.com", "mail.zoho.com", "gmx.com", "gmx.net", "mail.com", "fastmail.com", "tutanota.com", "tuta.com"]
+    private static let money = ["paypal.com", "wise.com", "revolut.com", "n26.com", "venmo.com", "cash.app", "coinbase.com", "binance.com", "kraken.com", "chase.com", "wellsfargo.com", "citi.com", "hsbc.com", "capitalone.com", "barclays.co.uk", "americanexpress.com",
+                                "alahli.com", "sab.com", "alfransi.com.sa", "anb.com.sa", "alinma.com", "baj.com.sa", "stcpay.com.sa", "urpay.com.sa"]
+
+    /// Email and banks belong into the browser you trust most. This one is for videos and music, so it warns before it goes there.
+    public static func care(_ url: URL) -> Care? {
+        guard ["http", "https"].contains(url.scheme?.lowercased() ?? ""), let host = url.host?.lowercased() else { return nil }
+        func among(_ all: [String]) -> Bool { all.contains { host == $0 || host.hasSuffix("." + $0) } }
+        if among(mail) { return .mail }
+        // Signing in to Google opens the mail too. YouTube only looks in there quickly to see who you are, and that's fine.
+        if host == "accounts.google.com" {
+            let path = url.path.lowercased(), query = url.query?.lowercased() ?? ""
+            if path.contains("signin") || path.contains("addsession") || path.contains("interactivelogin") { return .mail }
+            return path.contains("servicelogin") && !query.contains("passive=true") ? .mail : nil
+        }
+        if among(money) { return .bank }
+        let parts = host.split(separator: ".")
+        return parts.last == "bank" || parts.dropLast().contains { $0.hasPrefix("bank") || $0.hasSuffix("bank") || $0.hasSuffix("banking") } ? .bank : nil
+    }
+
     // MARK: Files
 
     /// A name that can't lead out of the folder, hide, or pretend to be another kind of file.
@@ -158,6 +183,8 @@ public struct BrowserState: Codable, Equatable, Sendable {
     /// Pages lose their own background too, not only the bar above them.
     public var clearsPages = true
     public var blocks = true
+    /// You've read what this browser is for.
+    public var knowsLimits = false
     public init() {}
 
     /// Files from older versions lack the newer things.
@@ -170,6 +197,7 @@ public struct BrowserState: Codable, Equatable, Sendable {
         isFrosted = (try? c.decode(Bool.self, forKey: .isFrosted)) ?? s.isFrosted
         clearsPages = (try? c.decode(Bool.self, forKey: .clearsPages)) ?? s.clearsPages
         blocks = (try? c.decode(Bool.self, forKey: .blocks)) ?? s.blocks
+        knowsLimits = (try? c.decode(Bool.self, forKey: .knowsLimits)) ?? s.knowsLimits
     }
 
     public mutating func toggleFavorite(_ title: String, _ url: String) {

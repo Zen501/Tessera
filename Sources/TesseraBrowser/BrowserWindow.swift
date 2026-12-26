@@ -209,10 +209,18 @@ final class BrowserWindow: NSWindowController, NSWindowDelegate, PageOwner {
     private func show() {
         guard let p = page else { return }
         let kind: String, view: NSView
-        if let problem = p.problem {
+        if !settings.state.knowsLimits {
+            kind = "welcome"
+            if kind == frontKind { return }
+            view = hosting(WelcomeView(settings: settings) { [weak self] in
+                self?.settings.state.knowsLimits = true
+                self?.show()
+                self?.toPage()
+            })
+        } else if let problem = p.problem {
             kind = "problem \(p.id) \(problem.title)"
             if kind == frontKind { return }
-            view = hosting(ProblemView(problem: problem, model: model) { [weak p] in p?.reload() })
+            view = hosting(ProblemView(problem: problem, model: model, page: p))
         } else if let web = p.web {
             kind = "web \(p.id)"
             if kind == frontKind { return }
@@ -256,6 +264,7 @@ final class BrowserWindow: NSWindowController, NSWindowDelegate, PageOwner {
         let s = settings.state, isPage = page?.web != nil && page?.problem == nil
         let color = isPage ? page?.color ?? settings.back : settings.back
         let alpha = 1 - CGFloat(s.clearness)
+        (window as? LiveWindow)?.seesThrough = s.clearness > 0.01
         glass.isHidden = !s.isFrosted || s.clearness < 0.01
         if color != shownTint || alpha != shownAlpha || shownSolid != (isPage && !s.clearsPages) {
             shownSolid = isPage && !s.clearsPages

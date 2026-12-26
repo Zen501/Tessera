@@ -31,7 +31,8 @@ public struct LyricsShelf: Sendable {
         guard let data = try? JSONEncoder().encode(Sheet(song: song, lyrics: lyrics)), (try? data.write(to: URL(fileURLWithPath: folder + "/" + Self.name(song)), options: .atomic)) != nil else { return false }
         let all = ((try? files.contentsOfDirectory(atPath: folder)) ?? []).filter { $0.hasSuffix(".json") }
         guard all.count > limit else { return true }
-        let old = all.map { ($0, (try? files.attributesOfItem(atPath: folder + "/" + $0))?[.modificationDate] as? Date ?? .distantPast) }.sorted { $0.1 < $1.1 }
+        // The new one stays, even if all of them were touched in the same moment.
+        let old = all.filter { $0 != Self.name(song) }.map { ($0, (try? files.attributesOfItem(atPath: folder + "/" + $0))?[.modificationDate] as? Date ?? .distantPast) }.sorted { $0.1 < $1.1 }
         for (f, _) in old.prefix(all.count - limit) { try? files.removeItem(atPath: folder + "/" + f) }
         return true
     }

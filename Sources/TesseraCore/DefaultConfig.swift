@@ -258,11 +258,21 @@ dock {
     bring_windows = true        # clicking an app brings its window to this workspace. false goes to the window
     icon_size = 46
     magnify = true
+    style = classic             # classic, glass, pill, water, tiles, line, clear
+    attached = auto             # yes: grows out of the screen's edge, no: floats above it
+    see_through = 0             # 0-100 percent
+    blur = 60                   # 0-100
     pinned = com.apple.finder, com.apple.Safari, dev.tessera.terminal, com.apple.systempreferences
 }
 
 launcher {
-    style = drawer              # what ALT space opens: drawer (the dock with search), newdock (its Start menu), center
+    style = drawer              # what ALT space opens: drawer (the dock with search), newdock (its Start menu), center, mini
+    place = middle              # mini: left, middle, right
+    see_through = 30            # mini: 0-100 percent
+    blur = 70                   # mini: 0-100
+    icon_size = 40              # mini
+    columns = 5                 # mini
+    names = true                # mini
 }
 
 idle {
@@ -280,6 +290,8 @@ lock {
     style = tessera             # tessera, or mac for Apple's own lock screen
     grace = 4                   # seconds in which moving the mouse still cancels an automatic lock
     background = wallpaper      # wallpaper, solid
+    typed = symbols             # what shows while you type the password: symbols, dots, hidden
+    symbols = dot, heart, star, flower, diamond  # also square, triangle, drop, sun, clover
     touch_id = true
     media = true                # what's playing
     notifications = true        # Tessera's own messages
@@ -337,7 +349,17 @@ master {
 bar {
     enabled = true
     height = 34
-    style = frame               # frame, islands, floating, solid
+    style = frame               # frame, islands, floating, solid, or clear: everything in the middle of the top, without a background
+    sound = true                # clear: what the Mac plays, hanging along the top edge
+    see_through = 100           # clear: less than 100 gives it a background
+    clear_workspaces = false    # clear: with the workspaces in it
+    clear_apps = true           # clear: small icons of your apps, and a ^ for all of them
+    clear_time = true           # clear: the time and the day, where there's room
+    clear_rings = memory, cpu, gpu, disk  # clear: also battery and volume, in any order. none hides them
+    clear_tools = picture, color, notes, shortcuts, levels, settings  # clear: also wallpapers, lock, terminal, browser, side, infinite, power
+    clear_song = true
+    clear_battery = true
+    clear_weather = true
     position = left             # left, right, top
     width = 46                  # when it is on a side
     clock_24h = true
@@ -358,9 +380,35 @@ dev {
     task_look = windows         # windows, or tessera for the colors of your theme
 }
 
+dashboard {
+    edge = top                  # top, or bottom to let it rise from below
+}
+
+side {                          # a menu as tall as the screen: a small terminal, your music, the lyrics
+    enabled = false
+    position = left             # left, right
+    width = 300
+    see_through = 30            # 0-100 percent
+    blur = 60                   # 0-100, how frosted the glass is
+    terminal = fetch            # fetch, command, none
+    command =                   # with "command": what it runs, such as cal
+    command_seconds = 30        # and how often
+    name =                      # empty: your own user name
+    media = true
+    lyrics = true               # only there when the song has some
+}
+
+music {                         # the music window in Dev Tools
+    see_through = 20            # 0-95 percent
+    blur = 60                   # 0-100
+}
+
 settings {                      # the window with the settings
-    see_through = 0             # 0-90 percent
+    see_through = 25            # 0-90 percent
     blur = true                 # frosted glass behind it
+    color =                     # empty follows the theme. Or one of your own, e.g. ##5B6CFF
+    name =                      # what it calls you. Empty: your name on this Mac
+    stars = true                # falling stars on the home page
 }
 
 about {                         # the window "About this Mac"

@@ -22,7 +22,7 @@ struct SettingsView: View {
     @StateObject private var terminal = Local("")
 
     static let size = CGSize(width: 1080, height: 740)
-    private var look: Look { model.look }
+    private var look: Look { Look.settings(model.look, model.config) }
 
     private struct Page: Identifiable { let id: String, name: String, detail: String, symbol: String, finds: [String] }
 
@@ -35,24 +35,26 @@ struct SettingsView: View {
         [Page(id: "update", name: "Updates", detail: "New versions from GitHub", symbol: "clock.arrow.circlepath", finds: ["Check for updates", "What's new", "GitHub"]),
          Page(id: "privacy", name: "Privacy & state", detail: "Permissions, how Tessera is doing", symbol: "hand.raised.fill",
               finds: ["Accessibility", "Location", "Bluetooth permission", "Menu bar settings", "Health"])],
-        [Page(id: "panels", name: "Panels", detail: "Bar, frame, docks, launcher", symbol: "menubar.dock.rectangle", finds: ["Bar", "Icon in the bar", "Logo", "Window previews", "Sound and brightness at the edge", "Screen frame", "Dashboard", "Tessera's dock", "The Mac's Dock", "Launcher"]),
+        [Page(id: "panels", name: "Panels", detail: "Bar, frame, docks, launcher", symbol: "menubar.dock.rectangle", finds: ["Bar", "Icon in the bar", "Logo", "Window previews", "Sound and brightness at the edge", "Screen frame", "Dashboard", "Side menu", "Small launcher", "Clear bar", "Rings in the bar", "Tools in the bar", "Tessera's dock", "Look of Tessera's dock", "The Mac's Dock", "Launcher"]),
          Page(id: "windows", name: "Windows", detail: "Tiling, gaps, focus", symbol: "rectangle.split.2x2.fill", finds: ["Layout", "Gaps", "Focus follows the mouse", "Full screen", "Game mode", "Green button"]),
-         Page(id: "desktop", name: "Desktop", detail: "Icons, widgets, whole looks", symbol: "macwindow", finds: ["Infinite desktop", "Right-click menu", "Desktop icons", "Like Windows, a Mac or Linux", "Widgets", "Menu bar"]),
+         Page(id: "desktop", name: "Desktop", detail: "Icons, widgets, whole looks", symbol: "macwindow", finds: ["Infinite desktop", "Right-click menu", "Desktop icons", "Lagoon", "Main style", "Like Windows or a Mac", "Widgets", "Menu bar"]),
          Page(id: "dock", name: "NewDock", detail: "Taskbar and Start menu", symbol: "dock.rectangle", finds: ["Taskbar", "Start menu", "Pins", "Scripts", "Now Playing"])],
         [Page(id: "lock", name: "Lock screen & power", detail: "Timers, brightness, battery", symbol: "lock.fill",
-              finds: ["Lock when nobody is there", "Lock after", "Dim the screen", "Turn the screen off", "Brightness on battery", "Low battery", "Touch ID"]),
+              finds: ["Lock when nobody is there", "Lock after", "Dim the screen", "Turn the screen off", "Brightness on battery", "Low battery", "Touch ID", "While you type the password", "Photo on the lock screen"]),
          Page(id: "keys", name: "Shortcuts", detail: "Every key and what it does", symbol: "keyboard.fill", finds: ["Keys", "Shortcuts"]),
          Page(id: "services", name: "Services", detail: "Login, lyrics, pictures, config file", symbol: "wrench.fill", finds: ["Notes", "Open at login", "Lyrics", "Your own lyrics", "Config file", "Picture for tesserafetch", "Picture in the power menu", "Introduction"]),
          Page(id: "language", name: "Language & region", detail: "Language, weather, clock", symbol: "globe", finds: ["Language", "Weather", "City", "Fahrenheit", "24-hour clock"]),
-         Page(id: "developer", name: "Developer", detail: "New tools that aren't finished", symbol: "hammer.fill", finds: ["Dev Tools", "Task Manager", "cpufetch", "Lyrics window", "Karaoke", "Flex", "Memory", "GPU"])],
+         Page(id: "developer", name: "Developer", detail: "New tools that aren't finished", symbol: "hammer.fill", finds: ["Dev Tools", "Task Manager", "cpufetch", "Lyrics window", "Music", "Karaoke", "Flex", "Memory", "GPU"])],
     ]
-    /// Always in sight below the list, and the page Settings opens on.
-    private static let about = Page(id: "home", name: "About", detail: "System information, credits", symbol: "info", finds: ["About this Mac", "State", "Version", "macOS", "Kernel", "Chip", "Hostname", "Quit Tessera"])
-    private static var all: [Page] { pages.flatMap { $0 } + [about] }
+    /// The first is the page Settings opens on, the second is always in sight below the list.
+    private static let home = Page(id: "home", name: "Home", detail: "You, tips, make it yours", symbol: "house.fill", finds: ["Color of this window", "Your name", "Your photo", "Falling stars", "Make it yours"])
+    private static let about = Page(id: "about", name: "About", detail: "System information, credits", symbol: "info", finds: ["About this Mac", "State", "Version", "macOS", "Kernel", "Chip", "Hostname", "Quit Tessera"])
+    private static var all: [Page] { [home] + pages.flatMap { $0 } + [about] }
 
     var body: some View {
         HStack(spacing: 0) {
-            sidebar.frame(width: 306).background(DragHandle()).background(look.surface.opacity(0.32))
+            sidebar.frame(width: 266).background(DragHandle())
+            Capsule().fill(look.text.opacity(0.09)).frame(width: 2).padding(.vertical, 26)
             VStack(spacing: 0) {
                 header
                 ZStack {
@@ -64,6 +66,7 @@ struct SettingsView: View {
             }
             .animation(model.animates ? FrameMotion.move : nil, value: model.settingsTab)
         }
+        .background { if model.settingsTab == "home", model.config.bool("settings:stars") { FallingStars(color: look.text, moves: model.animates).transition(.opacity) } }
         .frame(minWidth: 860, maxWidth: .infinity, minHeight: 540, maxHeight: .infinity)
         .foregroundStyle(look.text)
         .background(SeeThroughBack(look: look, amount: model.config.number("settings:see_through"), blurs: model.config.bool("settings:blur")))
@@ -79,7 +82,7 @@ struct SettingsView: View {
     /// The page's name and the way out. Drag it to move the window.
     private var header: some View {
         HStack {
-            Text(L(Self.all.first { $0.id == model.settingsTab }?.name ?? "About")).font(.system(size: 21, weight: .semibold)).allowsHitTesting(false)
+            Text(model.settingsTab == "home" ? "" : L(Self.all.first { $0.id == model.settingsTab }?.name ?? "About")).font(.system(size: 21, weight: .semibold)).allowsHitTesting(false)
             Spacer()
             HoverButton(look: look, radius: 15, help: "Close", action: close) {
                 Image(systemName: "xmark").font(.system(size: 12, weight: .bold)).foregroundStyle(look.dim).frame(width: 30, height: 30)
@@ -92,7 +95,8 @@ struct SettingsView: View {
     // MARK: The list
 
     private var sidebar: some View {
-        VStack(spacing: 12) {
+        VStack(spacing: 11) {
+            ProfileCard(model: model, look: look)
             HStack(spacing: 11) {
                 Image(systemName: "magnifyingglass").font(.system(size: 13, weight: .semibold)).foregroundStyle(look.text)
                 TextField("", text: $search.value, prompt: Text(L("Search settings")).foregroundColor(look.dim)).textFieldStyle(.plain).font(.system(size: 14)).autocorrectionDisabled()
@@ -100,20 +104,19 @@ struct SettingsView: View {
                     Button { search.value = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(look.dim) }.buttonStyle(.plain).accessibilityLabel("Clear")
                 }
             }
-            .padding(.horizontal, 16).frame(height: 44)
+            .padding(.horizontal, 14).frame(height: 36)
             .background(Capsule().fill(look.base.opacity(1 - Double(model.config.number("settings:see_through")) / 150)))
             .overlay(Capsule().strokeBorder(look.text.opacity(0.14), lineWidth: 1).allowsHitTesting(false))
             ScrollView(showsIndicators: false) {
                 if search.value.trimmingCharacters(in: .whitespaces).isEmpty {
-                    VStack(spacing: 10) {
-                        ForEach(Array(Self.pages.enumerated()), id: \.offset) { _, group in
-                            VStack(spacing: 2) { ForEach(group) { p in entry(p, p.name, p.detail) } }
-                                .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-                        }
+                    VStack(spacing: 3) {
+                        entry(Self.home, Self.home.name)
+                        ForEach(Self.pages.flatMap { $0 }) { p in entry(p, p.name) }
                     }
+                    .background(alignment: .top) { mark }
                 } else { results }
             }
-            entry(Self.about, Self.about.name, Self.about.detail).clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+            entry(Self.about, Self.about.name)
         }
         .padding(12)
     }
@@ -127,25 +130,35 @@ struct SettingsView: View {
     private var results: some View {
         let found = hits
         if found.isEmpty { Text(L("Nothing found")).font(.system(size: 13)).foregroundStyle(look.dim).padding(.top, 20) }
-        VStack(spacing: 2) { ForEach(Array(found.enumerated()), id: \.offset) { _, h in entry(h.page, h.name, h.name == h.page.name ? h.page.detail : h.page.name) } }
-            .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+        VStack(spacing: 2) { ForEach(Array(found.enumerated()), id: \.offset) { _, h in entry(h.page, h.name, h.name == h.page.name ? h.page.detail : h.page.name, at: h.name) } }
     }
 
-    private func entry(_ p: Page, _ name: String, _ detail: String) -> some View {
+    /// The mark behind the open page. It flows from one to the other, and stretches a little on the way.
+    @ViewBuilder private var mark: some View {
+        let list = [Self.home] + Self.pages.flatMap { $0 }
+        if let i = list.firstIndex(where: { $0.id == model.settingsTab }) {
+            RoundedRectangle(cornerRadius: 13, style: .continuous).fill(look.text.opacity(0.14)).frame(height: 41).offset(y: CGFloat(i) * 44)
+                .animation(model.animates ? .spring(response: 0.42, dampingFraction: 0.7) : nil, value: i).transition(.opacity)
+        }
+    }
+
+    /// With a second line only among search results.
+    private func entry(_ p: Page, _ name: String, _ detail: String = "", at spot: String = "") -> some View {
         let on = model.settingsTab == p.id
-        return HoverButton(look: look, radius: 4, help: name, action: { model.settingsTab = p.id }) {
-            HStack(spacing: 14) {
-                Image(systemName: p.symbol).font(.system(size: 14, weight: .semibold)).foregroundStyle(on ? look.base : look.text)
-                    .frame(width: 32, height: 32).background(Circle().fill(on ? look.text.opacity(0.86) : .clear))
+        return HoverButton(look: look, radius: 13, help: name, action: { model.settingsTab = p.id; SettingsSpot.shared.go(spot) }) {
+            HStack(spacing: 13) {
+                Image(systemName: p.symbol).font(.system(size: 15, weight: .semibold)).foregroundStyle(on ? look.text : look.text.opacity(0.78)).frame(width: 26)
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(L(name)).font(.system(size: 13.5, weight: .medium)).lineLimit(1)
-                    Text(L(detail)).font(.system(size: 11)).foregroundStyle(look.dim).lineLimit(1)
+                    Text(L(name)).font(.system(size: 14, weight: on ? .bold : .medium)).lineLimit(1)
+                    if !detail.isEmpty { Text(L(detail)).font(.system(size: 11)).foregroundStyle(look.dim).lineLimit(1) }
                 }
                 Spacer(minLength: 0)
             }
-            .padding(.horizontal, 10).frame(height: 50)
-            .background(RoundedRectangle(cornerRadius: 4, style: .continuous).fill(look.text.opacity(on ? 0.15 : 0.05)))
+            .padding(.horizontal, 13).frame(height: detail.isEmpty ? 41 : 48)
+            .background(RoundedRectangle(cornerRadius: 13, style: .continuous).fill(look.text.opacity(on && (p.id == Self.about.id || !detail.isEmpty) ? 0.14 : 0)))
         }
+        .overlay(alignment: .leading) { Capsule().fill(look.accent).frame(width: 4, height: on ? 22 : 0).offset(x: -7) }
+        .animation(model.animates ? .spring(response: 0.5, dampingFraction: 0.74) : nil, value: on)
     }
 
     // MARK: Pages
@@ -172,16 +185,22 @@ struct SettingsView: View {
         case "language": scroll { language }
         case "update": scroll { update }
         case "developer": scroll { developer }
-        default: scroll(width: 560) { home }
+        case "about": scroll(width: 560) { about }
+        default: scroll(width: 760) { HomePage(model: model, look: look, update: updater.state == .available) }
         }
     }
 
     private func scroll<C: View>(width: CGFloat = 660, @ViewBuilder _ content: () -> C) -> some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 20) { content() }
-                .frame(maxWidth: width, alignment: .leading)
-                .padding(.horizontal, 30).padding(.top, 6).padding(.bottom, 26)
-                .frame(maxWidth: .infinity)
+        // Made here, because the reader keeps its closure for later.
+        let inside = content()
+        return ScrollViewReader { proxy in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 20) { inside }
+                    .frame(maxWidth: width, alignment: .leading)
+                    .padding(.horizontal, 30).padding(.top, 6).padding(.bottom, 26)
+                    .frame(maxWidth: .infinity)
+            }
+            .modifier(GlideTo(proxy: proxy, animates: model.animates))
         }
     }
 
@@ -315,11 +334,19 @@ struct SettingsView: View {
                 toggle("Unlock with Touch ID", "lock:touch_id")
                 slider("Moving the mouse cancels for", "lock:grace", 1, limit: 30, detail: "Only right after it locked by itself") { $0 == 0 ? "Never" : "\(Int($0)) s" }
                 picker("Background", "lock:background")
+                row("Photo", "Without one it shows the photo from Home, or the one of your Mac account") {
+                    HStack(spacing: 10) {
+                        Face(model: model, picture: model.lockPicture, look: look, size: 44)
+                        PillButton(look: look, title: "Choose…", filled: true) { Profile.choose(model, model.lockPicture) }
+                        PillButton(look: look, title: "Remove") { model.lockPicture.remove() }
+                    }
+                }
                 toggle("Tessera's messages", "lock:notifications")
                 toggle("Dinosaur game", "lock:game", "Space jumps, ↓ ducks. Typing your password ends it")
                 if model.config.bool("lock:game") { toggle("Sounds in the game", "lock:game_sound") }
             }
         }
+        if model.config.text("lock:style") == "tessera" { TypedOptions(model: model, look: look) }
         group("On battery", "macOS can also dim the screen a little on battery. If it gets too dark, turn one of the two off.") {
             toggle("Turn the brightness down", "battery:dim")
             if model.config.bool("battery:dim") { slider("To this much of it", "battery:dim_level", 0.05) { "\(Int(($0 * 100).rounded()))%" } }
@@ -383,14 +410,32 @@ struct SettingsView: View {
             toggle("Clicking an app brings its window here", "dock:bring_windows", "Instead of going to its workspace")
             picker("⌥Space opens", "launcher:style")
         }
+        if model.config.bool("dock:enabled") { DockOptions(model: model, look: look) }
         group("Bar") {
             toggle("Show the bar", "bar:enabled")
             picker("Style", "bar:style")
-            picker("Position", "bar:position")
-            if model.config.text("bar:position") == "top" { slider("Height", "bar:height", 1) } else { slider("Width", "bar:width", 1) }
+            if model.config.text("bar:style") == "clear" {
+                toggle("The sound along the edge", "bar:sound", "What the Mac plays, as small bars")
+                toggle("Apps in the bar", "bar:clear_apps", "Small icons, and a ^ that opens all apps")
+                toggle("Workspaces in the bar", "bar:clear_workspaces")
+                toggle("Time in the bar", "bar:clear_time", "Only where there's room for all of it")
+                toggle("Music", "bar:clear_song")
+                toggle("Battery", "bar:clear_battery")
+                toggle("Weather", "bar:clear_weather")
+                slider("See-through", "bar:see_through", 5)
+            } else { picker("Position", "bar:position") }
+            if model.config.text("bar:position") == "top" || model.config.text("bar:style") == "clear" { slider("Height", "bar:height", 1) } else { slider("Width", "bar:width", 1) }
             slider("Workspaces always shown", "bar:workspaces", 1)
             picker("Apps in a workspace", "bar:icons")
             toggle("Small picture of a window when you point at it", "bar:previews")
+        }
+        if model.config.text("bar:style") == "clear" {
+            group("Rings in the bar", "Click one to show or hide it. The numbers are their order. Right-click one, here or in the bar, to move it or change it for another.") {
+                PickedList(model: model, look: look, key: BarPieces.ringsKey, all: BarPieces.allRings.map { ($0.id, $0.name) }) { id, on in Image(systemName: BarPieces.ring(id).symbol).font(.system(size: 14, weight: .semibold)).foregroundStyle(on ? look.onAccent : look.text) }
+            }
+            group("Tools in the bar") {
+                PickedList(model: model, look: look, key: BarPieces.toolsKey, all: BarPieces.allTools.map { ($0.id, $0.name) }) { id, on in Image(systemName: BarPieces.tool(id).symbol).font(.system(size: 14, weight: .semibold)).foregroundStyle(on ? look.onAccent : look.text) }
+            }
         }
         group("Icon in the bar", "Any picture (PNG, JPG, HEIC, SVG, GIF…). Tessera keeps a copy. You can also right-click the icon in the bar.") {
             row("Logo") {
@@ -403,14 +448,23 @@ struct SettingsView: View {
             }
             toggle("Round logo", "bar:logo_round")
         }
+        SideOptions(model: model, look: look)
+        SmallLauncherOptions(model: model, look: look)
+        group("Dashboard") {
+            row("Comes from") {
+                HStack { ForEach([("top", "Above"), ("bottom", "Below")], id: \.0) { v, name in PillButton(look: look, title: name, filled: model.config.text("dashboard:edge") == v) { model.setOption("dashboard:edge", v) } } }
+            }
+            toggle("Open it by touching that edge", "frame:dashboard_hover", "In the middle")
+        }
         group("Screen frame") {
             slider("Thickness", "frame:thickness", 1)
             slider("Corners", "frame:rounding", 1)
-            toggle("Open the dashboard from the top edge", "frame:dashboard_hover")
             toggle("Sound and brightness at the free side", "frame:levels_hover")
             toggle("Show them when you press the sound keys", "frame:levels_on_change")
         }
     }
+
+    private var isLagoon: Bool { model.config.bool("side:enabled") && model.config.text("dashboard:edge") == "bottom" && model.config.text("bar:position") == "top" }
 
     @ViewBuilder
     private var desktop: some View {
@@ -427,11 +481,16 @@ struct SettingsView: View {
             if model.config.bool("desktop:infinite") { row("Lost?") { PillButton(look: look, title: "Back to the start") { model.perform(.home) } } }
         }
         group("Whole look", "Sets the icons, dock and bar together. You can change each one afterwards.") {
+            row("Main style", "Lagoon: bar on top, a clear desktop, the side menu, and the dashboard from below. Tessera brings back what you had.") {
+                HStack {
+                    PillButton(look: look, title: "Tessera", filled: !isLagoon) { model.useLook("linux") }
+                    PillButton(look: look, title: "Lagoon", filled: isLagoon) { model.useLook("lagoon") }
+                }
+            }
             row("Make it") {
                 HStack {
                     PillButton(look: look, title: "Like Windows") { model.useLook("windows") }
                     PillButton(look: look, title: "Like a Mac") { model.useLook("mac") }
-                    PillButton(look: look, title: "Like Linux") { model.useLook("linux") }
                 }
             }
         }
@@ -541,13 +600,14 @@ struct SettingsView: View {
             }
             TaskOptions(shell: model, look: look)
             LyricsOptions(shell: model, look: look)
+            group("Music") { MusicLook(model: model, look: look).padding(.vertical, 6) }
             FlexOptions(shell: model, look: look)
         }
     }
 
-    /// The page Settings opens on: who this is, what it runs on and how it's doing.
+    /// Who this is, what it runs on and how it's doing.
     @ViewBuilder
-    private var home: some View {
+    private var about: some View {
         VStack(spacing: 6) {
             SignIcon(size: 84, moves: model.animates)
             Text(verbatim: "Tessera").font(.system(size: 30, weight: .semibold)).padding(.top, 4)
@@ -700,7 +760,7 @@ struct SettingsView: View {
     }
 
     private static let labels = ["auto": "From the wallpaper", "topleft": "Top left", "topright": "Top right", "bottomleft": "Bottom left", "bottomright": "Bottom right",
-                                 "hover": "When I touch the bottom edge", "drawer": "Tessera's dock and launcher", "newdock": "NewDock's Start menu", "center": "A window in the middle",
+                                 "hover": "When I touch the bottom edge", "drawer": "Tessera's dock and launcher", "newdock": "NewDock's Start menu", "center": "A window in the middle", "mini": "The small launcher",
                                  "grow": "Grow from the pointer", "outer": "Shrink to the pointer", "mac": "Mac", "tessera": "Tessera", "infinite": "On the infinite desktop", "never": "Never", "always": "Always", "bars": "Sound bars", "water": "Water", "matrix": "Matrix rain", "fetch": "tesserafetch", "symbols": "Symbols", "color": "App icons", "numbers": "Numbers", "zoom": "Makes apps bigger or smaller", "move": "Moves around", "enter": "Goes into it", "stay": "Uses it right there"]
     private static func label(_ choice: String) -> String { labels[choice] ?? choice.capitalized }
 
